@@ -81,15 +81,19 @@ function highlight(ex,p){
 }
 function posLine(d){return d.pos?d.pos.split(", ").map(p=>`<i>${esc(p)}</i>${POS_VI[p]?` (${POS_VI[p]})`:""}`).join(" · "):""}
 let toastT;
-function toast(msg,act){const t=$("toast");t.textContent="";t.removeAttribute("style");t.onclick=null;
+function toast(msg,act){const t=$("toast");t.textContent="";t.removeAttribute("style");t.onclick=null;t.classList.remove("bar");
   const m=document.createElement("span");m.className="toast-msg";m.textContent=msg;t.appendChild(m);
-  const sheet=!$("reportDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden;let bar=null;
-  if(act){const b=document.createElement("button");b.className="toast-act";b.textContent=act.label;b.onclick=e=>{e.stopPropagation();clearTimeout(toastT);t.hidden=true;act.fn()};t.appendChild(b);
-    const tb=document.querySelector(".topbar").getBoundingClientRect(),sb=$("statBtn").getBoundingClientRect();
-    if(!sheet&&sb.height&&sb.bottom>0&&sb.left-8-tb.left>150)bar={left:tb.left+"px",top:sb.top+"px",width:(sb.left-8-tb.left)+"px",minHeight:sb.height+"px"}}
-  t.classList.toggle("top",!!act||sheet);t.classList.toggle("bar",!!bar);
-  if(bar){Object.assign(t.style,bar);t.onclick=()=>{clearTimeout(toastT);t.hidden=true}}
-  t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,act?5000:2800)}
+  if(act){const b=document.createElement("button");b.className="toast-act";b.textContent=act.label;b.onclick=e=>{e.stopPropagation();clearTimeout(toastT);t.hidden=true;act.fn()};t.appendChild(b)}
+  t.classList.toggle("top",!!act||!$("reportDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden);
+  t.hidden=false;placeToast();clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,act?5000:2800)}
+/* an undo toast is a bar over the deck tabs, left of the streak and list buttons; if the page is scrolled it stays at the top edge */
+function placeToast(){const t=$("toast");if(t.hidden||!t.querySelector(".toast-act"))return;
+  const tb=document.querySelector(".topbar").getBoundingClientRect(),sb=$("statBtn").getBoundingClientRect(),w=sb.left-8-tb.left;
+  const bar=$("reportDlg").hidden&&$("statsSheet").hidden&&$("sheet").hidden&&sb.height>0&&w>150;
+  t.classList.toggle("bar",bar);
+  if(bar){Object.assign(t.style,{left:tb.left+"px",top:`max(${sb.top}px, env(safe-area-inset-top, 0px))`,width:w+"px",minHeight:sb.height+"px"});t.onclick=()=>{clearTimeout(toastT);t.hidden=true}}
+  else{t.removeAttribute("style");t.onclick=null}}
+document.addEventListener("scroll",placeToast,{capture:true,passive:true});addEventListener("resize",placeToast);
 function dropActToast(){const t=$("toast");if(!t.hidden&&t.querySelector(".toast-act")){clearTimeout(toastT);t.hidden=true}}
 function cap(s){return s.charAt(0).toUpperCase()+s.slice(1)}
 function persist(s,k,v){if(s&&s.set(k,v))return true;toast("Bộ nhớ máy đã đầy, không lưu được tiến độ.");return false}
@@ -676,6 +680,12 @@ function deckTotals(k){
   let learning=0,due=0,tom=0;for(const p in rs){if(kn.has(p))continue;learning++;if(rs[p][0]<=t)due++;else if(rs[p][0]===t+1)tom++}
   return{total,known:kn.size,learning,fresh:Math.max(0,total-kn.size-learning),due,tom};
 }
+function reportsHTML(){const R=allReports();clearArm=0;return`<h3>Báo thẻ sai (${R.length})</h3>
+    ${R.length?`<ul class="rlist">${R.map(r=>`<li><div><b>${esc(r.p)}</b> <small>${esc(DECKS[r.k].name)} · ${esc(r.t.map(x=>REPORT_TYPES[x]||x).join(", ")||"Ghi chú")}${r.n?` — ${esc(r.n)}`:""}</small></div><button class="linkbtn" data-act="del-report" data-k="${r.k}" data-p="${esc(r.p)}">Xóa</button></li>`).join("")}</ul>
+      <div class="acts" style="justify-content:flex-start"><button class="btn primary" data-act="copy-reports">Sao chép danh sách</button><button class="btn danger" data-act="clear-reports" id="clearReports">Xóa hết</button></div>
+      <textarea class="code" id="reportOut" readonly hidden aria-label="Danh sách báo cáo"></textarea>
+      <p class="note">Dán danh sách này vào cuộc trò chuyện với Claude để sửa các thẻ sai.</p>`
+    :`<p class="note">Chưa có thẻ nào bị báo sai. Khi thấy IPA, nghĩa hay ví dụ chưa đúng, bấm biểu tượng lá cờ ở góc trên bên phải thẻ.</p>`}`}
 function drawStats(){
   const t=today(),L=app.get("log",{}),a=L[t]||[0,0,0,0],s=streak(),per=app.get("newPerDay",10);
   restoreArm=clearArm=0;
@@ -685,7 +695,6 @@ function drawStats(){
   const tots=Object.keys(DECKS).map(k=>[k,deckTotals(k)]);
   const rows=tots.map(([k,x])=>`<tr><td>${DECKS[k].short}</td><td>${x.fresh}</td><td>${x.learning}</td><td>${x.known}</td><td>${x.due}</td></tr>`).join("");
   const tomLine=tots.map(([k,x])=>`${x.tom} thẻ ${DECKS[k].short}`).join(", ");
-  const R=allReports();
   $("statsBody").innerHTML=`
   <section class="sec"><h3>Hôm nay</h3>
     <div class="hero">
@@ -715,13 +724,7 @@ function drawStats(){
     <textarea class="code" id="backupIn" placeholder="Dán mã sao lưu vào đây, hoặc chọn file sao lưu" aria-label="Dán mã sao lưu"></textarea>
     <div class="acts" style="justify-content:flex-start"><span class="btn filebtn">Chọn file…<input type="file" id="backupFile" accept=".json,application/json,text/plain" aria-label="Chọn file sao lưu"></span><button class="btn danger" data-act="restore" id="restoreBtn">Khôi phục</button></div>
   </section>
-  <section class="sec"><h3>Báo thẻ sai (${R.length})</h3>
-    ${R.length?`<ul class="rlist">${R.map(r=>`<li><div><b>${esc(r.p)}</b> <small>${esc(DECKS[r.k].name)} · ${esc(r.t.map(x=>REPORT_TYPES[x]||x).join(", ")||"Ghi chú")}${r.n?` — ${esc(r.n)}`:""}</small></div><button class="linkbtn" data-act="del-report" data-k="${r.k}" data-p="${esc(r.p)}">Xóa</button></li>`).join("")}</ul>
-      <div class="acts" style="justify-content:flex-start"><button class="btn primary" data-act="copy-reports">Sao chép danh sách</button><button class="btn danger" data-act="clear-reports" id="clearReports">Xóa hết</button></div>
-      <textarea class="code" id="reportOut" readonly hidden aria-label="Danh sách báo cáo"></textarea>
-      <p class="note">Dán danh sách này vào cuộc trò chuyện với Claude để sửa các thẻ sai.</p>`
-    :`<p class="note">Chưa có thẻ nào bị báo sai. Khi thấy IPA, nghĩa hay ví dụ chưa đúng, bấm biểu tượng lá cờ ở góc trên bên phải thẻ.</p>`}
-  </section>`;
+  <section class="sec" id="reportSec">${reportsHTML()}</section>`;
   $("backupFile").onchange=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$("backupIn").value=String(r.result||"");toast("Đã đọc file. Bấm Khôi phục để dùng bản sao lưu này.")};r.readAsText(f)};
   const chart=$("chart"),wrap=$("chartwrap");
   const showTip=col=>{let tip=wrap.querySelector(".tip");if(!tip){tip=document.createElement("div");tip.className="tip";wrap.appendChild(tip)}
@@ -735,7 +738,7 @@ function drawStats(){
 }
 function openStats(){stopAll();dropActToast();drawStats();$("statsSheet").hidden=false;$("statsBody").scrollTop=0;lockScroll(true);
   for(const k in DECKS)if(!DECKS[k].data()&&Object.keys(mkStore(DECKS[k].prefix).get("flags",{})).length)
-    DECKS[k].load().then(()=>{if(!migrateDeck(k)||$("statsSheet").hidden)return;const B=$("statsBody"),y=B.scrollTop,v=$("backupIn").value;drawStats();$("backupIn").value=v;B.scrollTop=y}).catch(()=>{})}
+    DECKS[k].load().then(()=>{const r=$("reportSec");if(migrateDeck(k)&&r&&!$("statsSheet").hidden)r.innerHTML=reportsHTML()}).catch(()=>{})}
 function closeStats(){$("statsSheet").hidden=true;lockScroll(false)}
 $("statBtn").onclick=openStats;$("statsClose").onclick=closeStats;
 
