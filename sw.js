@@ -1,6 +1,6 @@
 /* Offline cache. App files are fetched network-first so updates show on the next launch;
    large data and audio files are cache-first. */
-const V="hta-v5";
+const V="hta-v6";
 const CORE=["./","index.html","app.js","phrases.js","words.js","audio.js","manifest.webmanifest","apple-touch-icon.png","icon-192.png","icon-512.png"];
 const FRESH=/(\/|index\.html|app\.js|phrases\.js|words\.js|manifest\.webmanifest)$/;
 self.addEventListener("install",e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting()))});
@@ -14,7 +14,8 @@ self.addEventListener("fetch",e=>{
       let done=false;
       const fallback=()=>caches.match(r,{ignoreSearch:true}).then(hit=>{if(!done&&hit){done=true;resolve(hit)}return hit});
       const timer=setTimeout(fallback,3500);
-      fetch(r).then(res=>{clearTimeout(timer);put(r,res);if(!done){done=true;resolve(res)}})
+      fetch(r).then(res=>res.ok?res.clone().arrayBuffer().then(()=>res):res)
+        .then(res=>{clearTimeout(timer);put(r,res);if(!done){done=true;resolve(res)}})
         .catch(()=>{clearTimeout(timer);fallback().then(hit=>{if(!done){done=true;resolve(hit||Response.error())}})});
     }));
     return;

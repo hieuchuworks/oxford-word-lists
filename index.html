@@ -82,7 +82,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .card{position:relative;width:100%;cursor:pointer;transform-style:preserve-3d;transition:transform .55s cubic-bezier(.3,.7,.2,1);outline:none}
 .card.flipped{transform:rotateY(180deg)}
 .card:focus-visible .face{outline:2px solid var(--accent);outline-offset:3px}
-.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;background:var(--sheet);background-image:var(--noise),linear-gradient(180deg,rgba(255,250,235,.5),rgba(160,120,50,.12));
+.face{touch-action:pan-y;position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;background:var(--sheet);background-image:var(--noise),linear-gradient(180deg,rgba(255,250,235,.5),rgba(160,120,50,.12));
   border:1px solid var(--line);box-shadow:var(--shadow);display:flex;flex-direction:column;padding:22px 24px;box-sizing:border-box;overflow:auto}
 .face::before{content:"";position:absolute;inset:8px;border:3px double var(--rule);opacity:.7;pointer-events:none}
 .back{transform:rotateY(180deg)}
@@ -274,7 +274,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .chart-x span:first-child{justify-self:start}
 .chart-x span:last-child{justify-self:end}
 .chart-max{font-size:11px;color:var(--muted);margin-bottom:4px;font-variant-numeric:tabular-nums}
-.tip{position:absolute;bottom:calc(100% + 6px);transform:translateX(-50%);background:var(--ink);color:var(--paper);font-size:12px;padding:5px 8px;white-space:nowrap;pointer-events:none;z-index:2}
+.tip{position:absolute;bottom:calc(100% + 6px);transform:translateX(-50%);background:var(--ink);color:var(--paper);font-size:12px;padding:5px 8px;white-space:nowrap;pointer-events:none;z-index:2;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis}
 .tblwrap{overflow-x:auto}
 .dtable{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px;table-layout:auto}
 .dtable th,.dtable td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
@@ -302,9 +302,20 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .dialog-panel h3 small{display:block;font:400 13px var(--f-body);color:var(--muted)}
 .checks{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .checks label{display:flex;gap:8px;align-items:center;font-size:14px;cursor:pointer}
-.checks input{width:18px;height:18px;accent-color:var(--accent)}
+.checks input{flex:none;width:18px;height:18px;accent-color:var(--accent)}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:9px 14px;font-size:13px;z-index:80;max-width:calc(100% - 32px);text-align:center;box-sizing:border-box}
 @media (max-width:420px){.mode{letter-spacing:.04em;font-size:11px}.qcard{padding:18px 16px 16px}.tab{letter-spacing:.04em;padding-inline:7px}.tab .long{display:none}}
+@media (max-width:380px){
+  .tab{letter-spacing:0;padding-inline:5px;font-size:11px}
+  #levels{flex-wrap:wrap}#levels .chip .n{display:none}
+  .dtable th{letter-spacing:0;white-space:normal}.dtable th,.dtable td{padding:6px 2px}
+  .statbtn{padding:0 6px}
+}
+@media (max-width:380px),(max-height:700px){
+  .back-body{gap:10px;padding-block:8px}.back .vi{font-size:clamp(20px,5.6vw,26px)}.ex-en{font-size:15px}
+  .rate button{padding:3px 2px}.front-body{padding-block:10px}
+}
+.row{content-visibility:auto;contain-intrinsic-size:auto 56px}
 </style>
 </head>
 <body>
