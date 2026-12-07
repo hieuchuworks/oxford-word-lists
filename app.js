@@ -86,11 +86,13 @@ function toast(msg,act){const t=$("toast");t.textContent="";t.removeAttribute("s
   if(act){const b=document.createElement("button");b.className="toast-act";b.textContent=act.label;b.onclick=e=>{e.stopPropagation();clearTimeout(toastT);t.hidden=true;act.fn()};t.appendChild(b)}
   t.classList.toggle("top",!!act||!$("reportDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden);
   t.hidden=false;placeToast();clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,act?5000:2800)}
-/* an undo toast is a bar over the deck tabs, left of the streak and list buttons; if the page is scrolled it stays at the top edge */
+/* an undo toast is a bar over the deck tabs, left of the streak and list buttons; it stops at the top edge while the top bar
+   scrolls away, and becomes the plain centred toast once the top bar is off screen */
 function placeToast(){const t=$("toast");if(t.hidden||!t.querySelector(".toast-act"))return;
   const tb=document.querySelector(".topbar").getBoundingClientRect(),sb=$("statBtn").getBoundingClientRect(),w=sb.left-8-tb.left;
-  const bar=$("reportDlg").hidden&&$("statsSheet").hidden&&$("sheet").hidden&&sb.height>0&&w>150;
-  t.classList.toggle("bar",bar);
+  const bar=$("reportDlg").hidden&&$("statsSheet").hidden&&$("sheet").hidden&&sb.height>0&&sb.bottom>0&&w>150;
+  /* over the tabs a tap on the bar closes it; once the page is scrolled taps pass through to the content below */
+  t.classList.toggle("bar",bar);t.classList.toggle("pass",bar&&sb.top<0);
   if(bar){Object.assign(t.style,{left:tb.left+"px",top:`max(${sb.top}px, env(safe-area-inset-top, 0px))`,width:w+"px",minHeight:sb.height+"px"});t.onclick=()=>{clearTimeout(toastT);t.hidden=true}}
   else{t.removeAttribute("style");t.onclick=null}}
 document.addEventListener("scroll",placeToast,{capture:true,passive:true});addEventListener("resize",placeToast);
