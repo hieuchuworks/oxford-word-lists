@@ -40,11 +40,36 @@ function rng(s){return()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t
 function shuffled(a,r){a=a.slice();r=r||Math.random;for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 function fold(s){return String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/đ/g,"d")}
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+/* find the headword in its example: inflected forms (applied, went, moving), placeholders (sb/sth, do, x) as gaps */
+const IRR={"be":"is|are|was|were|been|being|am|'m|'re|'s","have":"has|had|having|'ve","do":"does|did|done|doing","go":"goes|went|gone|going","get":"gets|got|gotten|getting","make":"makes|made|making","take":"takes|took|taken|taking","come":"comes|came|coming","give":"gives|gave|given|giving","find":"finds|found|finding","keep":"keeps|kept|keeping","bring":"brings|brought|bringing","think":"thinks|thought|thinking","hold":"holds|held|holding","run":"runs|ran|running","put":"puts|putting","set":"sets|setting","let":"lets|letting","say":"says|said|saying","tell":"tells|told|telling","see":"sees|saw|seen|seeing","know":"knows|knew|known|knowing","leave":"leaves|left|leaving","feel":"feels|felt|feeling","stand":"stands|stood|standing","fall":"falls|fell|fallen|falling","catch":"catches|caught|catching","break":"breaks|broke|broken|breaking","pay":"pays|paid|paying","lose":"loses|lost|losing","buy":"buys|bought|buying","sell":"sells|sold|selling","win":"wins|won|winning","hide":"hides|hid|hidden|hiding","draw":"draws|drew|drawn|drawing","bear":"bears|bore|borne|bearing","lie":"lies|lay|lain|lying","lay":"lays|laid|laying","lead":"leads|led|leading","mean":"means|meant|meaning","meet":"meets|met|meeting","send":"sends|sent|sending","spend":"spends|spent|spending","build":"builds|built|building","fight":"fights|fought|fighting","teach":"teaches|taught|teaching","seek":"seeks|sought|seeking","grow":"grows|grew|grown|growing","throw":"throws|threw|thrown|throwing","write":"writes|wrote|written|writing","speak":"speaks|spoke|spoken|speaking","choose":"chooses|chose|chosen|choosing","rise":"rises|rose|risen|rising","drive":"drives|drove|driven|driving","ride":"rides|rode|ridden|riding","eat":"eats|ate|eaten|eating","drink":"drinks|drank|drunk|drinking","begin":"begins|began|begun|beginning","sing":"sings|sang|sung|singing","swim":"swims|swam|swum|swimming","shake":"shakes|shook|shaken|shaking","wake":"wakes|woke|woken|waking","wear":"wears|wore|worn|wearing","tear":"tears|tore|torn|tearing","steal":"steals|stole|stolen|stealing","freeze":"freezes|froze|frozen|freezing","forget":"forgets|forgot|forgotten|forgetting","forgive":"forgives|forgave|forgiven|forgiving","understand":"understands|understood|understanding","sleep":"sleeps|slept|sleeping","sit":"sits|sat|sitting","shoot":"shoots|shot|shooting","strike":"strikes|struck|striking","stick":"sticks|stuck|sticking","hang":"hangs|hung|hanged|hanging","dig":"digs|dug|digging","feed":"feeds|fed|feeding","flee":"flees|fled|fleeing","fly":"flies|flew|flown|flying","light":"lights|lit|lighted|lighting","bind":"binds|bound|binding","bend":"bends|bent|bending","lend":"lends|lent|lending","deal":"deals|dealt|dealing","hear":"hears|heard|hearing","read":"reads|reading","cut":"cuts|cutting","hit":"hits|hitting","shut":"shuts|shutting","spread":"spreads|spreading","cost":"costs|costing","hurt":"hurts|hurting","quit":"quits|quitting","split":"splits|splitting","bet":"bets|betting","sink":"sinks|sank|sunk|sinking","swing":"swings|swung|swinging","ring":"rings|rang|rung|ringing","blow":"blows|blew|blown|blowing","bite":"bites|bit|bitten|biting","undertake":"undertakes|undertook|undertaken|undertaking","overcome":"overcomes|overcame|overcoming","withdraw":"withdraws|withdrew|withdrawn|withdrawing","arise":"arises|arose|arisen|arising","oversee":"oversees|oversaw|overseen|overseeing","forbid":"forbids|forbade|forbidden|forbidding","seize":"seizes|seized|seizing","mislead":"misleads|misled|misleading","uphold":"upholds|upheld|upholding","slide":"slides|slid|sliding","stride":"strides|strode|striding","weep":"weeps|wept|weeping","sweep":"sweeps|swept|sweeping","creep":"creeps|crept|creeping","cling":"clings|clung|clinging","sting":"stings|stung|stinging","spin":"spins|spun|spinning","shine":"shines|shone|shined|shining","breed":"breeds|bred|breeding","bleed":"bleeds|bled|bleeding","grind":"grinds|ground|grinding","wind":"winds|wound|winding","prove":"proves|proved|proven|proving","show":"shows|showed|shown|showing","one":"one's","shrink":"shrinks|shrank|shrunk|shrinking","had":"'d"};
+const PH_ONE="sth|sb|sb's|sth's|one's|somebody|someone|something|yourself|oneself";
+const PH_GAP=new RegExp("^((sth|sb|sb's|sth's|one's)|("+PH_ONE+")(\\/("+PH_ONE+"))+)$","i");
+const NUMW="[0-9]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|a few|several|many";
+function wordPat(w,multi){
+  w=w.toLowerCase();
+  if(multi&&w==="do")return"[a-z]+";if(multi&&w==="x")return"(?:"+NUMW+")";
+  if(IRR[w])return"(?:"+w+"|"+IRR[w]+")";
+  const e=w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");if(w.length<=2)return e;
+  if(w==="doing")return"[a-z]+ing";
+  const stem=/[^aeiou]y$/.test(w)?e.slice(0,-1)+"(?:y|i)":/e$/.test(w)?e.slice(0,-1)+"e?":/[^aeiou][aeiou][bdgmnprt]$/.test(w)?e+e.slice(-1)+"?":e;
+  return stem+"[a-z']*";
+}
+const hlCache=new Map();
+function hlRe(p){
+  if(hlCache.has(p))return hlCache.get(p);
+  const toks=p.replace(/\([^)]*\)/g," ").replace(/[^A-Za-z0-9'\/\- ]+/g," ").trim().split(/\s+/).filter(Boolean);
+  let re="",gap=false,n=0,lead=false;
+  for(const t of toks){
+    if(PH_GAP.test(t)){gap=true;continue}
+    const alt="(?:"+t.split("/").map(w=>wordPat(w,toks.length>1)).join("|")+")";
+    if(!n&&toks.length>1&&/^(be|have|had)$/i.test(t)){re="(?:"+alt.replace(/\|'(m|re|s|ve|d)/g,"")+"\\s+)?";lead=true;n++;continue}
+    re+=(n&&!lead?(gap?"(?:\\s+[^\\s.,;!?]+){0,4}?\\s+":"(?:\\s+[a-z]+)??\\s+"):"")+alt;gap=false;lead=false;n++;
+  }
+  const r=re?new RegExp("(^|[^A-Za-z])("+re+")(?![A-Za-z])","i"):null;hlCache.set(p,r);return r;
+}
 function highlight(ex,p){
-  const core=p.replace(/…|\.\.\./g,"").replace(/\b(sth|sb|sb's|one's)\b/g,"").replace(/\//g," ").trim().replace(/\s+/g," ");
-  if(!core)return esc(ex);
-  const re=new RegExp("(^|[^A-Za-z])("+core.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"[A-Za-z]*)","i");
-  const m=re.exec(ex);if(!m)return esc(ex);
+  let r=null;try{r=hlRe(p)}catch(e){}
+  const m=r&&r.exec(ex);if(!m||!m[2])return esc(ex);
   const i=m.index+m[1].length,j=i+m[2].length;
   return esc(ex.slice(0,i))+"<mark>"+esc(ex.slice(i,j))+"</mark>"+esc(ex.slice(j));
 }
@@ -52,8 +77,9 @@ function posLine(d){return d.pos?d.pos.split(", ").map(p=>`<i>${esc(p)}</i>${POS
 let toastT;
 function toast(msg,act){const t=$("toast");t.textContent=msg;
   if(act){const b=document.createElement("button");b.className="toast-act";b.textContent=act.label;b.onclick=()=>{t.hidden=true;act.fn()};t.appendChild(b)}
-  t.classList.toggle("top",!$("reportDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden);
+  t.classList.toggle("top",!!act||!$("reportDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden);
   t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,act?5000:2800)}
+function dropActToast(){const t=$("toast");if(!t.hidden&&t.querySelector(".toast-act")){clearTimeout(toastT);t.hidden=true}}
 function cap(s){return s.charAt(0).toUpperCase()+s.slice(1)}
 function persist(s,k,v){if(s&&s.set(k,v))return true;toast("Bộ nhớ máy đã đầy, không lưu được tiến độ.");return false}
 
@@ -122,13 +148,13 @@ function streak(){
 function updateStreak(){const n=streak(),b=$("statBtn");$("streakNum").textContent=n;b.toggleAttribute("data-zero",n===0);
   b.setAttribute("aria-label",`Tiến độ và cài đặt. Chuỗi ${n} ngày học liên tiếp`)}
 
+let lvOrdData=null,lvOrd=[];
+function levelOrder(){if(lvOrdData!==DATA){lvOrdData=DATA;lvOrd=DATA.map((_,i)=>i).sort((a,b)=>LEVELS.indexOf(DATA[a].lv)-LEVELS.indexOf(DATA[b].lv)||(DATA[b].o3|0)-(DATA[a].o3|0)||a-b)}return lvOrd}
 function reviewCandidates(){
   const t=today(),ids=filteredIds().filter(i=>!known.has(DATA[i].p));
   const due=ids.filter(i=>{const r=srs[DATA[i].p];return r&&r[0]<=t})
     .sort((a,b)=>srs[DATA[a].p][0]-srs[DATA[b].p][0]||srs[DATA[b].p][4]-srs[DATA[a].p][4]);
-  let fresh=ids.filter(i=>!srs[DATA[i].p]);
-  if(st.shuffle)fresh=shuffled(fresh,rng(seed+t));
-  else fresh.sort((a,b)=>LEVELS.indexOf(DATA[a].lv)-LEVELS.indexOf(DATA[b].lv)||(DATA[b].o3|0)-(DATA[a].o3|0)||a-b);
+  const fresh=st.shuffle?shuffled(ids.filter(i=>!srs[DATA[i].p]),rng(seed+t)):levelOrder().filter(i=>inFilter(i)&&!known.has(DATA[i].p)&&!srs[DATA[i].p]);
   return{due,fresh:fresh.slice(0,newAllowance()),freshLeft:fresh.length};
 }
 function updateBadge(){
@@ -206,7 +232,7 @@ function render(resetFlip){
   $("fPhrase").textContent=d.p;$("fIpa").textContent=d.ipa||"";
   $("fPos").innerHTML=posLine(d);$("fPos").hidden=!d.pos;
   $("bVi").textContent=d.vi||"";$("bPhrase").innerHTML=esc(d.p)+(d.pos?" · <i>"+esc(d.pos)+"</i>":"");
-  $("bEx").innerHTML=highlight(d.ex||"",d.p);$("bExVi").textContent=d.exvi||"";
+  {const h=highlight(d.ex||"",d.p);$("bEx").innerHTML=h;$("bEx").classList.toggle("nomark",!h.includes("<mark>"))}$("bExVi").textContent=d.exvi||"";
   {const t=today(),a=plan(srs[d.p],2)[0]-t,b=plan(srs[d.p],3)[0]-t;let ta=ivlText(a),tb=ivlText(b);if(ta===tb&&a!==b){ta=a+" ngày";tb=b+" ngày"}
    $("ri1").textContent="lại hôm nay";$("ri2").textContent=ta;$("ri3").textContent=tb}
   const n=L.length;
@@ -234,7 +260,7 @@ function toggleKnown(){
     render(true);
     toast(`Đã đánh dấu thuộc “${p}”.`,{label:"Hoàn tác",fn:()=>{
       if(loading||sliding||dataKey!==K||!known.has(p))return;known.delete(p);persist(store,"known",[...known]);
-      if(mode==="review"&&rv===R0){if(add!==undefined){const k=rv.queue.lastIndexOf(add);if(k>0)rv.queue.splice(k,1)}rv.queue.unshift(id)}
+      if(mode==="review"&&rv===R0){if(add!==undefined&&!srs[DATA[add].p]){const k=rv.queue.lastIndexOf(add);if(k>=0)rv.queue.splice(k,1)}rv.queue.unshift(id)}
       render(true)}});
     return}
   if(mode==="cards"&&st.hideKnown&&known.has(p)){const nextId=deck[idx+1];buildDeck(nextId===undefined?-1:nextId);render(true)}else render(false);
@@ -266,7 +292,8 @@ $("emptyText").addEventListener("click",e=>{
 
 /* ---------- tabs ---------- */
 async function openDeck(key){
-  deckKey=key;cfg=DECKS[key];app.set("deck",key);stopAll();gen++;loadFailed=false;
+  dropActToast();deckKey=key;cfg=DECKS[key];app.set("deck",key);stopAll();gen++;loadFailed=false;
+  $("search").placeholder=`gõ ${cfg.unit} hoặc nghĩa cần tìm…`;
   document.querySelectorAll(".tab").forEach(t=>t.setAttribute("aria-selected",t.dataset.deck===key));
   $("panel").setAttribute("aria-labelledby","tab-"+key);
   if(!cfg.data()){
@@ -277,7 +304,8 @@ async function openDeck(key){
   }
   loading=false;dataKey=key;
   DATA=cfg.data();store=mkStore(cfg.prefix);
-  known=new Set(store.get("known",[]));srs=store.get("srs",{});flags=store.get("flags",{});migrateKeys();
+  for(const k in DECKS)migrateDeck(k);
+  known=new Set(store.get("known",[]));srs=store.get("srs",{});flags=store.get("flags",{});
   st={level:store.get("level","all"),shuffle:store.get("shuffle",false),hideKnown:store.get("hideKnown",false),backFirst:store.get("backFirst",false),
       only3000:!!cfg.has3000&&store.get("only3000",false),cur:store.get("cur",null),curBy:store.get("curBy",{})};
   if(!LEVELS.includes(st.level))st.level="all";
@@ -288,13 +316,14 @@ async function openDeck(key){
   renderLevels();buildDeck(st.curBy[ck()]??(st.cur==null?-1:st.cur));setMode(mode);
 }
 /* progress saved under the old all-lowercase headwords (monday, tv, i'm sorry…) moves to the new spelling */
-function migrateKeys(){
-  const LEG={"Wi-Fi":"wi-fi™"};let ch=0;
-  for(const d of DATA){const p=d.p,o=LEG[p]||p.toLowerCase();if(o===p)continue;
-    if(srs[o]){if(!srs[p])srs[p]=srs[o];delete srs[o];ch|=1}
-    if(known.has(o)){known.delete(o);known.add(p);ch|=2}
-    if(flags[o]){if(!flags[p])flags[p]=flags[o];delete flags[o];ch|=4}}
-  if(ch&1)store.set("srs",srs);if(ch&2)store.set("known",[...known]);if(ch&4)store.set("flags",flags);
+function migrateDeck(k){
+  const data=DECKS[k].data();if(!data)return;const s=mkStore(DECKS[k].prefix),LEG={"Wi-Fi":"wi-fi™"};
+  const sr=s.get("srs",{}),kn=s.get("known",[]),fl=s.get("flags",{}),kset=new Set(kn);let ch=0;
+  for(const d of data){const p=d.p,o=LEG[p]||p.toLowerCase();if(o===p)continue;
+    if(sr[o]){if(!sr[p])sr[p]=sr[o];delete sr[o];ch|=1}
+    if(kset.has(o)){kset.delete(o);kset.add(p);ch|=2}
+    if(fl[o]){if(!fl[p])fl[p]=fl[o];delete fl[o];ch|=4}}
+  if(ch&1)s.set("srs",sr);if(ch&2)s.set("known",[...kset]);if(ch&4)s.set("flags",fl);
 }
 document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{if(t.dataset.deck!==deckKey||(loadFailed&&!loading))openDeck(t.dataset.deck)});
 
@@ -319,6 +348,7 @@ function fillVoices(){
 }
 $("voice").onchange=e=>{app.set("voice",e.target.value);stopAll();speakCurrent()};
 try{speechSynthesis.onvoiceschanged=fillVoices}catch(e){}
+{let tries=0;const vt=setInterval(()=>{if(voices.length||++tries>12){clearInterval(vt);return}fillVoices()},500)}
 function pickVoice(){const name=$("voice").value;return voices.find(v=>v.name===name)||voices.find(isFemale)||voices.find(v=>/^en[-_]US/i.test(v.lang))||voices[0]}
 
 let player=null,speakToken=0;
@@ -376,8 +406,9 @@ document.addEventListener("keydown",e=>{
 /* ---------- card stack: tap = flip; drag left/right = next/previous (Thẻ mode only) ---------- */
 const drag=$("drag");let ds=null,sliding=false;
 const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
-function mini(el,i){const d=DATA[i];
-  el.innerHTML=`<div class="face-top"><span class="lv" style="--lvc:${LV_COLOR[d.lv]}">${d.lv.toUpperCase()}</span></div><div class="front-body"><div class="phrase">${esc(d.p)}</div><div class="ipa">${esc(d.ipa||"")}</div></div>`}
+function mini(el,i){const d=DATA[i],top=`<div class="face-top"><span class="lv" style="--lvc:${LV_COLOR[d.lv]}">${d.lv.toUpperCase()}</span></div>`;
+  el.innerHTML=top+(st.backFirst?`<div class="back-body"><div><div class="label">Nghĩa</div><div class="vi">${esc(d.vi||"")}</div></div></div>`
+    :`<div class="front-body"><div class="phrase">${esc(d.p)}</div><div class="ipa">${esc(d.ipa||"")}</div></div>`)}
 function slide(dir,apply){
   apply=apply||(()=>go(dir));
   const L=viewList();if(sliding||!L.length)return;
@@ -409,7 +440,7 @@ drag.addEventListener("pointermove",e=>{
 function endDrag(e){
   if(!ds||e.pointerId!==ds.id)return;const d=ds;ds=null;
   if(!d.moved){if(e.type!=="pointerup")return;
-    if(mode==="cards"&&deck.length>1){const r=$("card").getBoundingClientRect();if(e.clientX<r.left){slide(-1);return}if(e.clientX>r.right){slide(1);return}}
+    if(mode==="cards"&&deck.length>1){const r=$("slotCur").getBoundingClientRect();if(e.clientX<r.left){slide(-1);return}if(e.clientX>r.right){slide(1);return}}
     if(mode==="cards"&&d.t.closest("#slotPrev"))slide(-1);else if(mode==="cards"&&d.t.closest("#slotNext"))slide(1);
     else if(d.t.closest("#slotCur")&&performance.now()-lastRateAt>500)flip();return}
   drag.classList.remove("dragging");
@@ -516,9 +547,11 @@ function slashAlts(t){
     return opts.flatMap(o=>slashAlts(t.slice(0,m.index)+o+t.slice(m.index+m[0].length))).slice(0,16)}
   return[t];
 }
+const SPELL_ALT={"per cent":["percent"],"any more":["anymore"],"all right":["alright"]};
 function spellOk(answer,target){
   const ph=hasPh(target),self=(target.toLowerCase().match(PHG)||[]).some(g=>/yourself|oneself/.test(g)),a=normAns(answer,ph,self);if(!a)return false;
-  const base=[target,target.replace(/\([^)]*\)/g," "),target.replace(/[()]/g,"")];
+  const base=[target,target.replace(/\([^)]*\)/g," "),target.replace(/[()]/g,""),...(SPELL_ALT[target]||[])];
+  if(/['’]/.test(target))base.push(...base.map(b=>b.replace(/['’]/g,"")));
   const ts=new Set();for(const b of base)for(const t of [b,...slashAlts(b)])for(const h of [t,t.replace(/-/g,"")])ts.add(normAns(h,ph,self));
   return ts.has(a);
 }
@@ -558,7 +591,7 @@ function quizKey(e){
 function lockScroll(on){document.body.style.overflow=on?"hidden":""}
 const LS={rows:[],h:56,a:-1,b:-1};
 function rowHTML(n,top){const d=DATA[deck[n]];
-  return`<button class="row${n===idx&&mode==="cards"?" cur":""}" data-n="${n}" style="top:${top}px"><span class="no">${n+1}</span><span class="w">${esc(d.p)}<span class="ipa2">${esc(d.ipa||"")}</span></span><span class="m">${esc(d.vi||"")}</span>${known.has(d.p)?'<span class="k" aria-label="đã thuộc">✓</span>':""}</button>`}
+  return`<button class="row${n===idx&&mode==="cards"?" cur":""}" data-n="${n}" style="top:${top}px"><span class="no">${n+1}</span><span class="w"><span class="hw${d.p.length>23?" xl":d.p.length>17?" l":""}">${esc(d.p)}</span><span class="ipa2">${esc(d.ipa||"")}</span></span><span class="m">${esc(d.vi||"")}</span>${known.has(d.p)?'<span class="k" aria-label="đã thuộc">✓</span>':""}</button>`}
 function drawList(f){
   const q=fold(f.trim()),lvl=(st.level==="all"?"Tất cả":st.level.toUpperCase())+(st.only3000&&cfg.has3000?" · Oxford 3000":"");
   $("sheetTitle").textContent=`${lvl} · ${deck.length.toLocaleString("vi-VN")} ${cfg.unit}`;
@@ -573,11 +606,17 @@ function paintList(){
   const L=$("list"),box=L.firstChild;if(!box||!box.classList||!box.classList.contains("vlist"))return;
   const h=LS.h,a=Math.max(0,Math.floor(L.scrollTop/h)-15),b=Math.min(LS.rows.length,Math.ceil((L.scrollTop+(L.clientHeight||innerHeight))/h)+15);
   if(a===LS.a&&b===LS.b)return;LS.a=a;LS.b=b;
+  const fe=document.activeElement,fn=fe&&fe.classList&&fe.classList.contains("row")&&box.contains(fe)?fe.dataset.n:null;
   let s="";for(let k=a;k<b;k++)s+=rowHTML(LS.rows[k],k*h);box.innerHTML=s;
+  if(fn!=null){const r=box.querySelector(`.row[data-n="${fn}"]`);if(r)r.focus({preventScroll:true})}
+  /* shrink the few headwords that still overflow a narrow screen */
+  const over=[...box.querySelectorAll(".hw")].filter(x=>x.scrollWidth>x.clientWidth);
+  over.forEach(x=>x.parentNode.classList.add("tight"));
+  over.map(x=>[x,x.clientWidth/x.scrollWidth,parseFloat(getComputedStyle(x).fontSize)]).forEach(([x,r,f])=>{if(r<1)x.style.fontSize=Math.max(11,Math.floor(f*r*10)/10)+"px"});
 }
 let lsRaf=0;$("list").addEventListener("scroll",()=>{if(!lsRaf)lsRaf=requestAnimationFrame(()=>{lsRaf=0;paintList()})},{passive:true});
 function openList(){
-  if(!DATA.length)return;stopAll();
+  if(!DATA.length)return;stopAll();dropActToast();
   $("sheet").hidden=false;lockScroll(true);$("listFilter").value="";drawList("");
   const L=$("list"),k=mode==="cards"?LS.rows.indexOf(idx):-1;
   L.scrollTop=k>=0?Math.max(0,k*LS.h-(L.clientHeight-LS.h)/2):0;paintList();
@@ -591,7 +630,7 @@ $("list").addEventListener("click",e=>{const r=e.target.closest(".row");if(!r)re
 let reportFor=null;
 function openReport(){
   if(sliding||loading)return;const id=curId();if(id<0)return;const p=DATA[id].p,f=flags[p]||{t:[],n:""};
-  reportFor=p;$("reportWord").textContent=`${cfg.name} · ${p}`;
+  dropActToast();reportFor=p;$("reportWord").textContent=`${cfg.name} · ${p}`;
   document.querySelectorAll("#reportChecks input").forEach(i=>i.checked=f.t.includes(i.value));
   $("reportNote").value=f.n||"";$("reportDel").hidden=!flags[p];$("reportDlg").hidden=false;lockScroll(true);
 }
@@ -680,7 +719,7 @@ function drawStats(){
   chart.querySelectorAll(".col").forEach(col=>{col.onmouseenter=col.onfocus=col.onclick=()=>showTip(col)});
   chart.onmouseleave=()=>{const tip=wrap.querySelector(".tip");if(tip)tip.remove()};
 }
-function openStats(){stopAll();drawStats();$("statsSheet").hidden=false;$("statsBody").scrollTop=0;lockScroll(true)}
+function openStats(){stopAll();dropActToast();drawStats();$("statsSheet").hidden=false;$("statsBody").scrollTop=0;lockScroll(true)}
 function closeStats(){$("statsSheet").hidden=true;lockScroll(false)}
 $("statBtn").onclick=openStats;$("statsClose").onclick=closeStats;
 
