@@ -238,6 +238,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .qinput:focus{border-bottom-color:var(--accent)}
 .qinput.ok{color:var(--known);border-bottom-color:var(--known)}
 .qinput.bad{color:var(--accent);border-bottom-color:var(--accent);text-decoration:line-through}
+.qinput.skip{border-bottom-color:var(--accent)}
 .qfb{border-top:1px solid var(--rule);padding-top:10px;display:flex;flex-direction:column;gap:3px;font-size:14px}
 .qfb .verdict{font:800 13px var(--f-body);letter-spacing:.12em;text-transform:uppercase}
 .qfb .verdict.ok{color:var(--known)}
@@ -317,7 +318,8 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 }
 .vlist{position:relative}
 .vlist .row{position:absolute;left:0;right:0}
-.row .w{display:flex;align-items:baseline;min-width:0;white-space:nowrap;overflow:hidden}
+.row .w{display:flex;align-items:baseline;min-width:0;white-space:nowrap;overflow:hidden;height:24px}
+.row .hw{line-height:24px}
 .row .hw{flex:0 0 auto;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .row .w.tight .ipa2{display:none}
 .row .hw.l{font-size:14.5px}.row .hw.xl{font-size:13px;letter-spacing:-.01em}
@@ -325,8 +327,11 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .row .w .ipa2{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .toast{pointer-events:none;display:flex;align-items:center;justify-content:center;gap:12px;width:max-content}
 .toast.top{bottom:auto;top:calc(14px + env(safe-area-inset-top,0px))}
+.toast.bar{bottom:auto;transform:none;max-width:none;pointer-events:auto;justify-content:space-between;gap:8px;padding:4px 6px 4px 12px;text-align:left;cursor:pointer}
+.toast.bar .toast-msg{min-width:0;font-size:12.5px;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .toast-act{pointer-events:auto;background:none;border:0;color:var(--paper);font:700 13px var(--f-body);text-decoration:underline;text-underline-offset:3px;padding:4px 2px;cursor:pointer;flex:none}
 .card.rev:not(.seen) #bPhrase{visibility:hidden}
+.ex-en mark.alt{font-weight:inherit;border-bottom:0}
 .card.rev:not(.seen) #bEx.nomark{color:transparent;background:var(--line);border-radius:2px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .card.rev:not(.seen) .ex-en mark{color:transparent;background:var(--line);border-bottom-color:transparent}
 .qempty{flex:1;display:grid;place-items:center;text-align:center;color:var(--muted);font-style:italic;padding:24px 8px}
@@ -334,6 +339,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .qwrong b{flex:0 1 auto;overflow-wrap:anywhere}
 .qwrong span{white-space:normal;overflow:visible;flex:1 1 12em}
 @media (pointer:coarse){input:not(.qinput),select,textarea{font-size:16px!important}}
+@media (max-width:340px){.face-foot{gap:6px}.rate{gap:3px}.rate button{padding-inline:0;font-size:11px}.rate button small{font-size:9.5px}}
 </style>
 </head>
 <body>

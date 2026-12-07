@@ -45,9 +45,9 @@ const IRR={"be":"is|are|was|were|been|being|am|'m|'re|'s","have":"has|had|having
 const PH_ONE="sth|sb|sb's|sth's|one's|somebody|someone|something|yourself|oneself";
 const PH_GAP=new RegExp("^((sth|sb|sb's|sth's|one's)|("+PH_ONE+")(\\/("+PH_ONE+"))+)$","i");
 const NUMW="[0-9]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|a few|several|many";
-function wordPat(w,multi){
+function wordPat(w,multi,prev){
   w=w.toLowerCase();
-  if(multi&&w==="do")return"[a-z]+";if(multi&&w==="x")return"(?:"+NUMW+")";
+  if(multi&&w==="do"&&prev==="to")return"[a-z]+";if(multi&&w==="x")return"(?:"+NUMW+")";
   if(IRR[w])return"(?:"+w+"|"+IRR[w]+")";
   const e=w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");if(w.length<=2)return e;
   if(w==="doing")return"[a-z]+ing";
@@ -58,26 +58,37 @@ const hlCache=new Map();
 function hlRe(p){
   if(hlCache.has(p))return hlCache.get(p);
   const toks=p.replace(/\([^)]*\)/g," ").replace(/[^A-Za-z0-9'\/\- ]+/g," ").trim().split(/\s+/).filter(Boolean);
-  let re="",gap=false,n=0,lead=false;
+  let re="",gap=false,n=0,lead=false,prev="";
   for(const t of toks){
     if(PH_GAP.test(t)){gap=true;continue}
-    const alt="(?:"+t.split("/").map(w=>wordPat(w,toks.length>1)).join("|")+")";
+    const alt="(?:"+t.split("/").map(w=>wordPat(w,toks.length>1,prev)).join("|")+")";prev=t.toLowerCase();
     if(!n&&toks.length>1&&/^(be|have|had)$/i.test(t)){re="(?:"+alt.replace(/\|'(m|re|s|ve|d)/g,"")+"\\s+)?";lead=true;n++;continue}
+    if(lead&&gap)re=re.slice(0,-2)+"(?:[^\\s.,;!?]+\\s+){0,4}?)?";
     re+=(n&&!lead?(gap?"(?:\\s+[^\\s.,;!?]+){0,4}?\\s+":"(?:\\s+[a-z]+)??\\s+"):"")+alt;gap=false;lead=false;n++;
   }
   const r=re?new RegExp("(^|[^A-Za-z])("+re+")(?![A-Za-z])","i"):null;hlCache.set(p,r);return r;
 }
 function highlight(ex,p){
   let r=null;try{r=hlRe(p)}catch(e){}
-  const m=r&&r.exec(ex);if(!m||!m[2])return esc(ex);
-  const i=m.index+m[1].length,j=i+m[2].length;
-  return esc(ex.slice(0,i))+"<mark>"+esc(ex.slice(i,j))+"</mark>"+esc(ex.slice(j));
+  if(!r)return esc(ex);
+  const g=new RegExp(r.source,"gi"),hits=[];let m;
+  while((m=g.exec(ex))){if(m[2]){const i=m.index+m[1].length;hits.push([i,i+m[2].length])}else g.lastIndex=m.index+1}
+  if(!hits.length)return esc(ex);
+  const txt=h=>ex.slice(h[0],h[1]),lo=p.toLowerCase();
+  let best=hits.findIndex(h=>txt(h)===p);if(best<0)best=hits.findIndex(h=>txt(h).toLowerCase()===lo);if(best<0)best=0;
+  let s="",at=0;hits.forEach((h,n)=>{s+=esc(ex.slice(at,h[0]))+(n===best?"<mark>":'<mark class="alt">')+esc(txt(h))+"</mark>";at=h[1]});
+  return s+esc(ex.slice(at));
 }
 function posLine(d){return d.pos?d.pos.split(", ").map(p=>`<i>${esc(p)}</i>${POS_VI[p]?` (${POS_VI[p]})`:""}`).join(" · "):""}
 let toastT;
-function toast(msg,act){const t=$("toast");t.textContent=msg;
-  if(act){const b=document.createElement("button");b.className="toast-act";b.textContent=act.label;b.onclick=()=>{t.hidden=true;act.fn()};t.appendChild(b)}
-  t.classList.toggle("top",!!act||!$("reportDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden);
+function toast(msg,act){const t=$("toast");t.textContent="";t.removeAttribute("style");t.onclick=null;
+  const m=document.createElement("span");m.className="toast-msg";m.textContent=msg;t.appendChild(m);
+  const sheet=!$("reportDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden;let bar=null;
+  if(act){const b=document.createElement("button");b.className="toast-act";b.textContent=act.label;b.onclick=e=>{e.stopPropagation();clearTimeout(toastT);t.hidden=true;act.fn()};t.appendChild(b);
+    const tb=document.querySelector(".topbar").getBoundingClientRect(),sb=$("statBtn").getBoundingClientRect();
+    if(!sheet&&sb.height&&sb.bottom>0&&sb.left-8-tb.left>150)bar={left:tb.left+"px",top:sb.top+"px",width:(sb.left-8-tb.left)+"px",minHeight:sb.height+"px"}}
+  t.classList.toggle("top",!!act||sheet);t.classList.toggle("bar",!!bar);
+  if(bar){Object.assign(t.style,bar);t.onclick=()=>{clearTimeout(toastT);t.hidden=true}}
   t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,act?5000:2800)}
 function dropActToast(){const t=$("toast");if(!t.hidden&&t.querySelector(".toast-act")){clearTimeout(toastT);t.hidden=true}}
 function cap(s){return s.charAt(0).toUpperCase()+s.slice(1)}
@@ -91,8 +102,8 @@ function buildDeck(keepId){
   let ids=filteredIds();
   if(query){const q=fold(query);const starts=ids.filter(i=>fold(DATA[i].p).startsWith(q));
     const rest=ids.filter(i=>!fold(DATA[i].p).startsWith(q)&&(fold(DATA[i].p).includes(q)||fold(DATA[i].vi).includes(q)));ids=starts.concat(rest)}
-  if(st.hideKnown) ids=ids.filter(i=>!known.has(DATA[i].p)||i===keepId);
   if(st.shuffle&&!query) ids=shuffled(ids,rng(seed));
+  if(st.hideKnown) ids=ids.filter(i=>!known.has(DATA[i].p)||i===keepId);
   deck=ids;
   const k=deck.indexOf(keepId);idx=k>=0?k:(query?0:Math.min(idx,Math.max(0,deck.length-1)));
 }
@@ -162,7 +173,7 @@ function updateBadge(){
   const c=reviewCandidates(),n=c.due.length+c.fresh.length;
   b.textContent=n;b.toggleAttribute("data-zero",n===0);
 }
-function startReview(){gen++;const c=reviewCandidates();rv={queue:c.due.concat(c.fresh),done:0,day:today()}}
+function startReview(){dropActToast();gen++;const c=reviewCandidates();rv={queue:c.due.concat(c.fresh),done:0,day:today()}}
 
 function rate(r){
   const L=viewList();if(!L.length||sliding||loading)return;
@@ -258,7 +269,7 @@ function toggleKnown(){
   if(mode==="review"&&known.has(p)){const R0=rv,K=dataKey;let add;rv.queue.shift();
     if(!srs[p]){const c=reviewCandidates();add=c.fresh.find(j=>!rv.queue.includes(j));if(add!==undefined)rv.queue.push(add)}
     render(true);
-    toast(`Đã đánh dấu thuộc “${p}”.`,{label:"Hoàn tác",fn:()=>{
+    toast(`Đã thuộc “${p}”`,{label:"Hoàn tác",fn:()=>{
       if(loading||sliding||dataKey!==K||!known.has(p))return;known.delete(p);persist(store,"known",[...known]);
       if(mode==="review"&&rv===R0){if(add!==undefined&&!srs[DATA[add].p]){const k=rv.queue.lastIndexOf(add);if(k>=0)rv.queue.splice(k,1)}rv.queue.unshift(id)}
       render(true)}});
@@ -317,13 +328,13 @@ async function openDeck(key){
 }
 /* progress saved under the old all-lowercase headwords (monday, tv, i'm sorry…) moves to the new spelling */
 function migrateDeck(k){
-  const data=DECKS[k].data();if(!data)return;const s=mkStore(DECKS[k].prefix),LEG={"Wi-Fi":"wi-fi™"};
+  const data=DECKS[k].data();if(!data)return 0;const s=mkStore(DECKS[k].prefix),LEG={"Wi-Fi":"wi-fi™"};
   const sr=s.get("srs",{}),kn=s.get("known",[]),fl=s.get("flags",{}),kset=new Set(kn);let ch=0;
   for(const d of data){const p=d.p,o=LEG[p]||p.toLowerCase();if(o===p)continue;
     if(sr[o]){if(!sr[p])sr[p]=sr[o];delete sr[o];ch|=1}
     if(kset.has(o)){kset.delete(o);kset.add(p);ch|=2}
     if(fl[o]){if(!fl[p])fl[p]=fl[o];delete fl[o];ch|=4}}
-  if(ch&1)s.set("srs",sr);if(ch&2)s.set("known",[...kset]);if(ch&4)s.set("flags",fl);
+  if(ch&1)s.set("srs",sr);if(ch&2)s.set("known",[...kset]);if(ch&4)s.set("flags",fl);return ch;
 }
 document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{if(t.dataset.deck!==deckKey||(loadFailed&&!loading))openDeck(t.dataset.deck)});
 
@@ -509,8 +520,8 @@ function renderQuiz(){
   else prompt=`<div class="ask">Nghe rồi gõ lại ${U}</div><button class="speak big" data-q="say" aria-label="Nghe lại">${SPK}</button><div class="note">Gợi ý nghĩa: ${esc(d.vi)}</div>`;
   let body="";
   if(it.kind==="spell"){
-    const cls=fb?(ok?" ok":" bad"):"";
-    body=`<input class="qinput${cls}" id="qInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="gõ ${U} bạn nghe được" aria-label="${cap(U)} bạn nghe được" ${fb?"disabled":""} value="${fb?esc(qz.given||""):""}">
+    const cls=fb?(ok?" ok":qz.given?" bad":" skip"):"";
+    body=`<input class="qinput${cls}" id="qInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${fb?"(bỏ qua)":`gõ ${U} bạn nghe được`}" aria-label="${cap(U)} bạn nghe được" ${fb?"disabled":""} value="${fb?esc(qz.given||""):""}">
       ${fb?"":`<div class="qactions"><button class="btn" data-q="skip">Không biết</button><button class="btn primary" data-q="check">Kiểm tra</button></div>`}`;
   }else{
     body=`<div class="qopts">${qz.opts.map((o,n)=>{let cls="";if(fb){if(o===it.id)cls=" ok";else if(o===qz.given)cls=" bad"}
@@ -599,7 +610,7 @@ function drawList(f){
   LS.rows=rows;LS.a=LS.b=-1;const L=$("list");
   if(!rows.length){L.innerHTML=`<p class="list-empty">Không có ${cfg.unit} nào khớp.</p>`;return}
   L.innerHTML=`<div class="vlist">${rowHTML(rows[0],0)}</div>`;
-  const r0=L.querySelector(".row");LS.h=r0.offsetHeight||56;
+  const r0=L.querySelector(".row");LS.h=r0.getBoundingClientRect().height||56;
   L.firstChild.style.height=rows.length*LS.h+"px";paintList();
 }
 function paintList(){
@@ -716,10 +727,15 @@ function drawStats(){
   const showTip=col=>{let tip=wrap.querySelector(".tip");if(!tip){tip=document.createElement("div");tip.className="tip";wrap.appendChild(tip)}
     const n=+col.dataset.n,d=days[n],x=L[d]||[0,0,0,0];tip.textContent=`${dayLong(d)}: ${x[0]} lượt ôn · ${x[2]} câu kiểm tra`;
     const h=tip.offsetWidth/2;tip.style.left=Math.min(Math.max(col.offsetLeft+col.offsetWidth/2,h),wrap.clientWidth-h)+"px";tip.style.bottom=`calc(100% - ${chart.offsetTop}px + 6px)`};
-  chart.querySelectorAll(".col").forEach(col=>{col.onmouseenter=col.onfocus=col.onclick=()=>showTip(col)});
-  chart.onmouseleave=()=>{const tip=wrap.querySelector(".tip");if(tip)tip.remove()};
+  const hideTip=()=>{const tip=wrap.querySelector(".tip");if(tip)tip.remove()};
+  chart.querySelectorAll(".col").forEach(col=>{col.onfocus=col.onclick=()=>showTip(col);col.onpointerenter=e=>{if(e.pointerType==="mouse")showTip(col)}});
+  chart.onpointerleave=e=>{if(e.pointerType==="mouse")hideTip()};
+  chart.onfocusout=e=>{if(!chart.contains(e.relatedTarget))hideTip()};
+  $("statsBody").onpointerdown=e=>{if(!chart.contains(e.target))hideTip()};
 }
-function openStats(){stopAll();dropActToast();drawStats();$("statsSheet").hidden=false;$("statsBody").scrollTop=0;lockScroll(true)}
+function openStats(){stopAll();dropActToast();drawStats();$("statsSheet").hidden=false;$("statsBody").scrollTop=0;lockScroll(true);
+  for(const k in DECKS)if(!DECKS[k].data()&&Object.keys(mkStore(DECKS[k].prefix).get("flags",{})).length)
+    DECKS[k].load().then(()=>{if(!migrateDeck(k)||$("statsSheet").hidden)return;const B=$("statsBody"),y=B.scrollTop,v=$("backupIn").value;drawStats();$("backupIn").value=v;B.scrollTop=y}).catch(()=>{})}
 function closeStats(){$("statsSheet").hidden=true;lockScroll(false)}
 $("statBtn").onclick=openStats;$("statsClose").onclick=closeStats;
 
