@@ -18,6 +18,21 @@ const DECKS={
   w5:{name:"Oxford 5000",short:"Oxford 5000",unit:"từ",prefix:"ox5.",total:4957,has3000:true,data:()=>window.WORDS,load:()=>loadScript("words.js"),
       audio:i=>{const k=Math.floor(i/500);return loadScript(`w5a_${String(k).padStart(2,"0")}.js`).then(()=>window.AUD5&&window.AUD5[k]&&window.AUD5[k][i-k*500])}}
 };
+for(const k in DECKS)Object.assign(DECKS[k],{sources:[k],ready:()=>!!DECKS[k].data()});
+/* views: tabs built from the source decks; their progress (thuộc, lịch ôn, báo sai) is saved in the source deck */
+const srcIx={};function srcIndex(k){const D=DECKS[k].data();if(!srcIx[k]||srcIx[k].D!==D)srcIx[k]={D,m:new Map(D.map((d,i)=>[d.p,i]))};return srcIx[k].m}
+function viewItem(k,si,extra){return Object.assign({},DECKS[k].data()[si],{src:k,si},extra)}
+const viewAudio=i=>{const d=DATA[i];return DECKS[d.src].audio(d.si)};
+const VIEWS={
+  topic:{name:"Từ theo chủ đề",short:"Chủ đề",unit:"từ",prefix:"tp.",fword:"chủ đề",view:true,topics:true,sources:["w5"],audio:viewAudio,
+    ready:()=>!!(window.WORDS&&window.TOPICS),load:()=>Promise.all([DECKS.w5.load(),loadScript("topics.js")]),
+    build(){if(this.cache)return this.cache;const m=srcIndex("w5"),out=[];
+      window.TOPICS.forEach((t,n)=>t.w.forEach(p=>{const si=m.get(p);if(si!==undefined)out.push(viewItem("w5",si,{tk:"t"+n}))}));return this.cache=out}},
+  mine:{name:"Danh sách của tôi",short:"Của tôi",unit:"thẻ",prefix:"my.",view:true,mine:true,sources:["phr","w5"],audio:viewAudio,
+    ready:()=>!!(window.PHRASES&&window.WORDS),load:()=>Promise.all([DECKS.phr.load(),DECKS.w5.load()]),
+    build(){const out=[];for(const [k,p] of myList()){if(!DECKS[k]||!DECKS[k].data())continue;const si=srcIndex(k).get(p);if(si!==undefined)out.push(viewItem(k,si))}return out}}
+};
+const TABS=Object.assign({},DECKS,VIEWS);
 
 /* storage: localStorage can be missing or full; every access is guarded */
 function mkStore(prefix){return{
@@ -25,7 +40,11 @@ function mkStore(prefix){return{
   set(k,v){try{localStorage.setItem(prefix+k,JSON.stringify(v));return true}catch(e){return false}}}}
 const app=mkStore("app.");
 
-let deckKey=null,cfg=null,DATA=[],store=null,known=new Set(),srs={},flags={},st={},seed=0;
+/* personal list: [[source deck, headword], …] in the order they were added */
+function myList(){const a=app.get("my",[]);return Array.isArray(a)?a.filter(x=>Array.isArray(x)&&DECKS[x[0]]&&typeof x[1]==="string"):[]}
+let mySet=null;function isMine(k,p){if(!mySet)mySet=new Set(myList().map(x=>x[0]+"\u0001"+x[1]));return mySet.has(k+"\u0001"+p)}
+function srcOf(d){return d.src||deckKey}
+let deckKey=null,cfg=null,PS=[],DATA=[],store=null,known=new Set(),srs={},flags={},st={},seed=0;
 let deck=[],idx=0,flipped=false,query="";
 let mode=["cards","review","quiz"].includes(app.get("mode","cards"))?app.get("mode","cards"):"cards";
 let rv=null,qz=null,loading=false,loadFailed=false,dataKey=null,gen=0,lastRateAt=0,sessionDay=today();
@@ -101,7 +120,11 @@ function cap(s){return s.charAt(0).toUpperCase()+s.slice(1)}
 function persist(s,k,v){if(s&&s.set(k,v))return true;toast("Bộ nhớ máy đã đầy, không lưu được tiến độ.");return false}
 
 /* ---------- filters ---------- */
-function inFilter(i){const d=DATA[i];return (st.level==="all"||d.lv===st.level)&&(!st.only3000||!cfg.has3000||d.o3===1)}
+function fval(d){return cfg.topics?d.tk:d.lv}
+function inFilter(i){const d=DATA[i];return (st.level==="all"||fval(d)===st.level)&&(!st.only3000||!cfg.has3000||d.o3===1)}
+function filterKeys(){return cfg.topics?["all",...window.TOPICS.map((_,n)=>"t"+n)]:LEVELS}
+function filterLabel(l,short){if(l==="all")return"Tất cả";if(cfg.topics){const t=window.TOPICS[+l.slice(1)];return t?t.e+" "+(short?t.n.split(/ [&,] /)[0]:t.n):l}return l.toUpperCase()}
+function fword(){return cfg.fword||"mức"}
 function filteredIds(){const a=[];for(let i=0;i<DATA.length;i++)if(inFilter(i))a.push(i);return a}
 function ck(){return st.level+(st.only3000&&cfg.has3000?"|3":"")}
 function buildDeck(keepId){
@@ -114,14 +137,15 @@ function buildDeck(keepId){
   const k=deck.indexOf(keepId);idx=k>=0?k:(query?0:Math.min(idx,Math.max(0,deck.length-1)));
 }
 function renderLevels(){
-  const c=$("levels");c.innerHTML="";
-  LEVELS.forEach(l=>{
-    let n=0;for(const d of DATA)if((l==="all"||d.lv===l)&&(!st.only3000||!cfg.has3000||d.o3===1))n++;
+  const c=$("levels");c.innerHTML="";c.classList.toggle("scrollrow",!!cfg.topics);
+  filterKeys().forEach(l=>{
+    let n=0;for(const d of DATA)if((l==="all"||fval(d)===l)&&(!st.only3000||!cfg.has3000||d.o3===1))n++;
     const b=document.createElement("button");b.className="chip";b.setAttribute("aria-pressed",st.level===l);
-    b.innerHTML=(l==="all"?"Tất cả":l.toUpperCase())+` <span class="n">${n}</span>`;
+    b.innerHTML=esc(filterLabel(l,true))+` <span class="n">${n}</span>`;
     b.onclick=()=>{if(!DATA.length)return;st.level=l;store.set("level",l);refilter()};
     c.appendChild(b);
   });
+  if(cfg.topics){const a=c.querySelector('[aria-pressed="true"]');if(a)c.scrollLeft=a.offsetLeft-c.offsetLeft-(c.clientWidth-a.offsetWidth)/2}
 }
 function refilter(){if(!DATA.length)return;gen++;idx=0;buildDeck(st.curBy[ck()]??-1);renderLevels();restartMode();render(true)}
 
@@ -138,7 +162,20 @@ function plan(rec,r){
   return [due,ivl,ease,reps,lapses];
 }
 function ivlText(n){return n<=0?"hôm nay":n<30?`${n} ngày`:n<365?`${Math.round(n/30)} tháng`:"1 năm"}
-function saveSrs(){return persist(store,"srs",srs)}
+function loadProgress(){
+  PS=cfg.sources.map(k=>({s:mkStore(DECKS[k].prefix),has:cfg.view?new Set(DECKS[k].data().map(d=>d.p)):null}));
+  known=new Set();srs={};flags={};
+  for(const x of PS){x.s.get("known",[]).forEach(p=>known.add(p));Object.assign(srs,x.s.get("srs",{}));Object.assign(flags,x.s.get("flags",{}))}
+}
+function saveProg(key,val){let ok=true;
+  for(const x of PS){let v;
+    if(val instanceof Set)v=x.has?[...val].filter(p=>x.has.has(p)):[...val];
+    else if(x.has){v={};for(const p in val)if(x.has.has(p))v[p]=val[p]}else v=val;
+    if(!persist(x.s,key,v))ok=false}
+  return ok}
+function saveKnown(){return saveProg("known",known)}
+function saveSrs(){return saveProg("srs",srs)}
+function saveFlags(){return saveProg("flags",flags)}
 function srsState(p){
   if(known.has(p))return["known","Đã thuộc"];
   const r=srs[p];if(!r)return["new","Thẻ mới"];
@@ -204,8 +241,10 @@ function answerUp(){return st.backFirst?!flipped:flipped}
 function emptyHTML(){
   if(loading)return"<b>Đang tải danh sách…</b>";
   if(loadFailed)return"<b>Không tải được danh sách.</b><br>Kiểm tra mạng rồi bấm lại vào tab.";
-  const ids=filteredIds();
-  if(!ids.length&&!query)return`<b>Mức này không có ${cfg.unit} nào${st.only3000&&cfg.has3000?" trong Oxford 3000":""}.</b><br>Chọn mức khác${st.only3000&&cfg.has3000?" hoặc tắt “Chỉ Oxford 3000”":""}.`;
+  if(cfg.mine&&!DATA.length)return`<b>Danh sách của bạn đang trống.</b><br>Bấm ngôi sao ☆ ở góc trên thẻ (tab Phrase List, Oxford 5000 hoặc Chủ đề) để thêm vào đây.`;
+  if(mode==="quiz"&&DATA.length<4)return`<b>Cần ít nhất 4 thẻ để làm bài kiểm tra.</b><br>Danh sách đang có ${DATA.length} thẻ.`;
+  const ids=filteredIds(),F=fword();
+  if(!ids.length&&!query)return`<b>${cap(F)} này không có ${cfg.unit} nào${st.only3000&&cfg.has3000?" trong Oxford 3000":""}.</b><br>Chọn ${F} khác${st.only3000&&cfg.has3000?" hoặc tắt “Chỉ Oxford 3000”":""}.`;
   if(mode==="review"){
     const c=reviewCandidates(),t=today();
     let tomorrow=0;for(const i of ids){const p=DATA[i].p,r=srs[p];if(r&&r[0]===t+1&&!known.has(p))tomorrow++}
@@ -213,9 +252,9 @@ function emptyHTML(){
     const more=c.freshLeft>0?`<button class="btn primary" data-act="more-new">Học thêm ${Math.min(10,c.freshLeft)} thẻ mới</button>`:"";
     return `<div class="done">${head}<p>Ngày mai có ${tomorrow} thẻ đến hạn.</p><div class="acts">${more}<button class="btn" data-act="go-quiz">Kiểm tra nhanh</button><button class="btn" data-act="go-cards">Lướt thẻ</button></div></div>`;
   }
-  if(query){const tips=[];if(st.level!=="all")tips.push("chọn mức “Tất cả”");if(st.only3000&&cfg.has3000)tips.push("tắt “Chỉ Oxford 3000”");if(st.hideKnown)tips.push("tắt “Ẩn thẻ đã thuộc”");
+  if(query){const tips=[];if(st.level!=="all")tips.push(`chọn ${fword()} “Tất cả”`);if(st.only3000&&cfg.has3000)tips.push("tắt “Chỉ Oxford 3000”");if(st.hideKnown)tips.push("tắt “Ẩn thẻ đã thuộc”");
     return`<b>Không tìm thấy “${esc(query)}”.</b><br>Thử ${cfg.unit} khác${tips.length?" hoặc "+tips.join(", "):""}.`}
-  return`<b>Bạn đã thuộc hết ${cfg?cfg.unit:"thẻ"} ở mức này.</b><br>Tắt “Ẩn thẻ đã thuộc” hoặc chọn mức khác để ôn lại.`;
+  return`<b>Bạn đã thuộc hết ${cfg?cfg.unit:"thẻ"} ở ${fword()} này.</b><br>Tắt “Ẩn thẻ đã thuộc” hoặc chọn ${fword()} khác để ôn lại.`;
 }
 function renderProgress(){
   $("progressRow").hidden=mode==="quiz";
@@ -245,7 +284,8 @@ function render(resetFlip){
   for(const p of ["f","b"]){const e=$(p+"Lv");e.textContent=d.lv.toUpperCase();e.style.setProperty("--lvc",LV_COLOR[d.lv]);
     const c=$(p+"Check");c.setAttribute("aria-pressed",k);c.setAttribute("aria-label",k?"Bỏ đánh dấu đã thuộc":"Đánh dấu đã thuộc");c.title=k?"Đã thuộc":"Đánh dấu đã thuộc";
     const t=$(p+"Tag");t.textContent=label;t.dataset.s=s;
-    const fl=$(p+"Flag");fl.setAttribute("aria-pressed",f);fl.title=f?"Đã báo thẻ sai — bấm để sửa":"Báo thẻ sai"}
+    const fl=$(p+"Flag");fl.setAttribute("aria-pressed",f);fl.title=f?"Đã báo thẻ sai — bấm để sửa":"Báo thẻ sai";
+    const sr=$(p+"Star"),m=isMine(srcOf(d),d.p);sr.setAttribute("aria-pressed",m);sr.setAttribute("aria-label",m?"Bỏ khỏi danh sách của tôi":"Thêm vào danh sách của tôi");sr.title=m?"Trong danh sách của tôi":"Thêm vào danh sách của tôi"}
   $("fPhrase").textContent=d.p;$("fIpa").textContent=d.ipa||"";
   $("fPos").innerHTML=posLine(d);$("fPos").hidden=!d.pos;
   $("bVi").textContent=d.vi||"";$("bPhrase").innerHTML=esc(d.p)+(d.pos?" · <i>"+esc(d.pos)+"</i>":"");
@@ -271,16 +311,33 @@ function toggleKnown(){
   if(sliding||loading)return;
   const id=curId();if(id<0)return;const p=DATA[id].p;
   if(known.has(p))known.delete(p);else known.add(p);
-  persist(store,"known",[...known]);
+  saveKnown();
   if(mode==="review"&&known.has(p)){const R0=rv,K=dataKey;let add;rv.queue.shift();
     if(!srs[p]){const c=reviewCandidates();add=c.fresh.find(j=>!rv.queue.includes(j));if(add!==undefined)rv.queue.push(add)}
     render(true);
     toast(`Đã thuộc “${p}”`,{label:"Hoàn tác",fn:()=>{
-      if(loading||sliding||dataKey!==K||!known.has(p))return;known.delete(p);persist(store,"known",[...known]);
+      if(loading||sliding||dataKey!==K||!known.has(p))return;known.delete(p);saveKnown();
       if(mode==="review"&&rv===R0){if(add!==undefined&&!srs[DATA[add].p]){const k=rv.queue.lastIndexOf(add);if(k>=0)rv.queue.splice(k,1)}rv.queue.unshift(id)}
       render(true)}});
     return}
   if(mode==="cards"&&st.hideKnown&&known.has(p)){const nextId=deck[idx+1];buildDeck(nextId===undefined?-1:nextId);render(true)}else render(false);
+}
+
+/* ---------- personal list ---------- */
+function setMy(list){mySet=null;return persist(app,"my",list)}
+function rebuildMine(keep){ /* keep = [source deck, headword] of the card to stay on */
+  gen++;DATA=cfg.build();const k=keep?DATA.findIndex(d=>d.src===keep[0]&&d.p===keep[1]):-1;
+  idx=0;renderLevels();buildDeck(k);restartMode();render(true)}
+function toggleMine(){
+  if(sliding||loading)return;const id=curId();if(id<0)return;const d=DATA[id],k=srcOf(d),p=d.p;
+  const list=myList(),at=list.findIndex(x=>x[0]===k&&x[1]===p);
+  if(at<0){list.push([k,p]);if(!setMy(list))return;render(false);toast(`Đã thêm “${p}” vào danh sách của tôi`);return}
+  list.splice(at,1);if(!setMy(list))return;
+  if(!cfg.mine){render(false);toast(`Đã bỏ “${p}” khỏi danh sách của tôi`);return}
+  const L=viewList(),nx=L.length>1?DATA[L[(viewIdx()+1)%L.length]]:null,K=deckKey;
+  rebuildMine(nx&&[nx.src,nx.p]);
+  toast(`Đã bỏ “${p}” khỏi danh sách`,{label:"Hoàn tác",fn:()=>{if(loading||sliding||deckKey!==K||isMine(k,p))return;
+    const l=myList();l.splice(Math.min(at,l.length),0,[k,p]);if(setMy(l))rebuildMine([k,p])}});
 }
 
 /* ---------- modes ---------- */
@@ -295,9 +352,9 @@ function setMode(m){
   if(m!=="cards"&&query){query="";$("search").value="";buildDeck(st.cur)}
   restartMode();render(true);
 }
-function restartMode(){if(!DATA.length)return;if(mode==="review")startReview();else if(mode==="quiz")startQuiz()}
+function restartMode(){if(!DATA.length){if(mode==="quiz"){qz=null;renderQuiz()}return}if(mode==="review")startReview();else if(mode==="quiz")startQuiz()}
 document.querySelectorAll(".mode").forEach(b=>b.onclick=()=>{
-  if(!DATA.length||loading)return;
+  if(loading||(!DATA.length&&!(cfg&&cfg.mine)))return;
   if(b.dataset.mode!==mode)setMode(b.dataset.mode);
   else if(mode==="review"&&(!rv||!rv.queue.length||rv.day!==today())){startReview();render(true)}
 });
@@ -309,23 +366,23 @@ $("emptyText").addEventListener("click",e=>{
 
 /* ---------- tabs ---------- */
 async function openDeck(key){
-  dropActToast();deckKey=key;cfg=DECKS[key];app.set("deck",key);stopAll();gen++;loadFailed=false;
+  dropActToast();deckKey=key;cfg=TABS[key];app.set("deck",key);stopAll();gen++;loadFailed=false;
   $("search").placeholder=`gõ ${cfg.unit} hoặc nghĩa cần tìm…`;
   document.querySelectorAll(".tab").forEach(t=>t.setAttribute("aria-selected",t.dataset.deck===key));
   $("panel").setAttribute("aria-labelledby","tab-"+key);
-  if(!cfg.data()){
+  if(!cfg.ready()){
     loading=true;dataKey=null;DATA=[];deck=[];rv=null;qz=null;store=null;st={level:"all",curBy:{}};known=new Set();srs={};flags={};
     $("levels").innerHTML="";$("only3000").hidden=true;modeUI(mode);render(true);renderQuizTypes();$("qcard").innerHTML='<p class="note">Đang tải danh sách…</p>';
     try{await cfg.load()}catch(e){if(deckKey!==key)return;loading=false;loadFailed=true;render(true);$("qcard").innerHTML='<p class="note">Không tải được danh sách. Kiểm tra mạng rồi bấm lại vào tab.</p>';return}
     if(deckKey!==key)return;
   }
   loading=false;dataKey=key;
-  DATA=cfg.data();store=mkStore(cfg.prefix);
   for(const k in DECKS)migrateDeck(k);
-  known=new Set(store.get("known",[]));srs=store.get("srs",{});flags=store.get("flags",{});
+  DATA=cfg.view?cfg.build():cfg.data();store=mkStore(cfg.prefix);rv=null;qz=null;
+  loadProgress();
   st={level:store.get("level","all"),shuffle:store.get("shuffle",false),hideKnown:store.get("hideKnown",false),backFirst:store.get("backFirst",false),
       only3000:!!cfg.has3000&&store.get("only3000",false),cur:store.get("cur",null),curBy:store.get("curBy",{})};
-  if(!LEVELS.includes(st.level))st.level="all";
+  if(!filterKeys().includes(st.level))st.level="all";
   seed=store.get("seed",0)||Math.floor(Math.random()*1e9);
   ["shuffle","hideKnown","backFirst","only3000"].forEach(k=>$(k).setAttribute("aria-pressed",!!st[k]));
   $("only3000").hidden=!cfg.has3000;
@@ -395,6 +452,7 @@ function speakCurrent(){
 $("speak").onclick=e=>{e.stopPropagation();speakCurrent()};
 $("speakEx").onclick=e=>{e.stopPropagation();stopAll();const id=curId();if(id>=0)tts(DATA[id].ex,$("speakEx"))};
 ["fCheck","bCheck"].forEach(id=>$(id).onclick=e=>{e.stopPropagation();toggleKnown()});
+["fStar","bStar"].forEach(id=>$(id).onclick=e=>{e.stopPropagation();toggleMine()});
 $("rate").addEventListener("click",e=>{const b=e.target.closest("[data-r]");if(!b)return;e.stopPropagation();rate(+b.dataset.r)});
 
 /* ---------- tools ---------- */
@@ -416,7 +474,7 @@ document.addEventListener("keydown",e=>{
   if(mode==="quiz"){quizKey(e);return}
   if(e.key===" "||e.key==="Enter"){if(e.target.tagName==="BUTTON"&&e.target.id!=="card")return;e.preventDefault();flip()}
   else if(e.key==="ArrowRight"&&mode==="cards")slide(1);else if(e.key==="ArrowLeft"&&mode==="cards")slide(-1);
-  else if(k==="p")speakCurrent();else if(k==="k")toggleKnown();
+  else if(k==="p")speakCurrent();else if(k==="k")toggleKnown();else if(k==="s")toggleMine();
   else if(answerUp()&&["1","2","3"].includes(e.key))rate(+e.key);
 });
 
@@ -473,7 +531,8 @@ function quizPool(){
 function wordCount(p){return normAns(p,true).split(" ").filter(Boolean).length}
 function startQuiz(retryIds){
   const type=app.get("qtype","mix"),pool=quizPool();let pick;
-  if(retryIds&&retryIds.length)pick=shuffled(retryIds);
+  if(DATA.length<4)pick=[];
+  else if(retryIds&&retryIds.length)pick=shuffled(retryIds);
   else{
     const seen=shuffled(pool.filter(i=>srs[DATA[i].p])),fresh=shuffled(pool.filter(i=>!srs[DATA[i].p]));
     pick=seen.slice(0,6);for(const i of fresh){if(pick.length>=10)break;pick.push(i)}
@@ -505,12 +564,12 @@ function renderQuizTypes(){
 }
 function renderQuiz(){
   renderQuizTypes();const c=$("qcard");
-  if(!qz){c.innerHTML="";return}
+  if(!qz){c.innerHTML=cfg&&!loading&&!DATA.length&&!loadFailed?`<div class="qempty">${emptyHTML()}</div>`:"";return}
   if(qz.phase==="done"&&!qz.items.length){c.innerHTML=`<div class="qempty">${emptyHTML()}</div>`;return}
   const U=cfg.unit;
   if(qz.phase==="done"){
     const n=qz.ans.length,ok=qz.ans.filter(a=>a.ok).length,wrong=qz.ans.filter(a=>!a.ok);
-    const msg=!n?"Không có thẻ nào để kiểm tra ở mức này.":ok===n?"Tuyệt vời, đúng hết!":(ok>=n*.7?"Làm tốt lắm! ":"")+`Các ${U} sai đã được đưa vào bài ôn hôm nay.`;
+    const msg=!n?`Không có thẻ nào để kiểm tra ở ${fword()} này.`:ok===n?"Tuyệt vời, đúng hết!":(ok>=n*.7?"Làm tốt lắm! ":"")+`Các ${U} sai đã được đưa vào bài ôn hôm nay.`;
     c.innerHTML=`<div class="qhead"><span>Kết quả</span><span>${esc(cfg.name)}</span></div>
       <div class="qresult"><div class="score">${ok}<small>/${n}</small></div><p>${msg}</p>
       ${wrong.length?`<ul class="qwrong">${wrong.map(a=>`<li><b>${esc(DATA[a.id].p)}</b><span>${esc(DATA[a.id].vi)}</span></li>`).join("")}</ul>`:""}</div>
@@ -577,7 +636,7 @@ function answer(choice){
   const ok=it.kind==="spell"?spellOk(choice,d.p):choice===it.id;
   qz.given=choice;qz.ans.push({id:it.id,kind:it.kind,ok});qz.phase="fb";bump("q",ok);
   if(!ok){
-    if(known.has(d.p)){known.delete(d.p);persist(store,"known",[...known]);if(!qz.unknown++)toast("Thẻ đã thuộc nhưng trả lời sai được đưa lại vào danh sách cần ôn.")}
+    if(known.has(d.p)){known.delete(d.p);saveKnown();if(!qz.unknown++)toast("Thẻ đã thuộc nhưng trả lời sai được đưa lại vào danh sách cần ôn.")}
     srs[d.p]=plan(srs[d.p],1);saveSrs();updateBadge();
   }
   if(ok&&it.kind!=="listen"&&it.kind!=="spell")speakId(it.id,null);
@@ -610,7 +669,7 @@ const LS={rows:[],h:56,a:-1,b:-1};
 function rowHTML(n,top){const d=DATA[deck[n]];
   return`<button class="row${n===idx&&mode==="cards"?" cur":""}" data-n="${n}" style="top:${top}px"><span class="no">${n+1}</span><span class="w"><span class="hw${d.p.length>23?" xl":d.p.length>17?" l":""}">${esc(d.p)}</span><span class="ipa2">${esc(d.ipa||"")}</span></span><span class="m">${esc(d.vi||"")}</span>${known.has(d.p)?'<span class="k" aria-label="đã thuộc">✓</span>':""}</button>`}
 function drawList(f){
-  const q=fold(f.trim()),lvl=(st.level==="all"?"Tất cả":st.level.toUpperCase())+(st.only3000&&cfg.has3000?" · Oxford 3000":"");
+  const q=fold(f.trim()),lvl=filterLabel(st.level)+(st.only3000&&cfg.has3000?" · Oxford 3000":"");
   $("sheetTitle").textContent=`${lvl} · ${deck.length.toLocaleString("vi-VN")} ${cfg.unit}`;
   const rows=[];for(let n=0;n<deck.length;n++){if(q){const d=DATA[deck[n]];if(!fold(d.p).includes(q)&&!fold(d.vi).includes(q))continue}rows.push(n)}
   LS.rows=rows;LS.a=LS.b=-1;const L=$("list");
@@ -661,10 +720,10 @@ $("reportSave").onclick=()=>{
   if(!reportFor)return;const t=[...document.querySelectorAll("#reportChecks input:checked")].map(i=>i.value),n=$("reportNote").value.trim();
   if(!t.length&&!n){toast("Chọn ít nhất một mục sai hoặc viết ghi chú.");return}
   const prev=flags[reportFor];flags[reportFor]={t,n,d:today()};
-  if(!persist(store,"flags",flags)){if(prev)flags[reportFor]=prev;else delete flags[reportFor];return}
+  if(!saveFlags()){if(prev)flags[reportFor]=prev;else delete flags[reportFor];return}
   closeReport();render(false);toast("Đã lưu báo cáo. Xem danh sách trong mục Tiến độ.");
 };
-$("reportDel").onclick=()=>{if(!reportFor)return;delete flags[reportFor];persist(store,"flags",flags);closeReport();render(false);toast("Đã bỏ báo cáo")};
+$("reportDel").onclick=()=>{if(!reportFor)return;delete flags[reportFor];saveFlags();closeReport();render(false);toast("Đã bỏ báo cáo")};
 function allReports(){
   const out=[];for(const k in DECKS){const f=k===dataKey?flags:mkStore(DECKS[k].prefix).get("flags",{});
     for(const p in f)out.push({k,p,...f[p]})}
@@ -745,7 +804,7 @@ function closeStats(){$("statsSheet").hidden=true;lockScroll(false)}
 $("statBtn").onclick=openStats;$("statsClose").onclick=closeStats;
 
 function backupCode(){
-  const data={};try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^(opl|ox5|app)\./.test(k))data[k]=localStorage.getItem(k)}}catch(e){}
+  const data={};try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^(opl|ox5|tp|my|app)\./.test(k))data[k]=localStorage.getItem(k)}}catch(e){}
   return JSON.stringify({app:"hoc-tieng-anh",v:2,at:new Date().toISOString(),data});
 }
 function copyText(text,ta,okMsg){
@@ -770,7 +829,7 @@ $("statsBody").addEventListener("click",e=>{
     let o;try{o=JSON.parse(text)}catch(err){toast("Mã sao lưu không đọc được. Hãy dán lại toàn bộ đoạn mã.");return}
     if(!o||o.app!=="hoc-tieng-anh"||!o.data||typeof o.data!=="object"){toast("Đây không phải mã sao lưu của app Học Tiếng Anh.");return}
     if(Date.now()-restoreArm>6000){restoreArm=Date.now();b.textContent="Bấm lần nữa để thay toàn bộ tiến độ";setTimeout(()=>{if(b.isConnected)b.textContent="Khôi phục"},6000);return}
-    const snap={},mine=k=>/^(opl|ox5|app)\./.test(k);
+    const snap={},mine=k=>/^(opl|ox5|tp|my|app)\./.test(k);
     try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(mine(k))snap[k]=localStorage.getItem(k)}}catch(err){toast("Không đọc được dữ liệu trên máy.");return}
     try{Object.keys(snap).forEach(k=>localStorage.removeItem(k));
       for(const k in o.data)if(mine(k)&&typeof o.data[k]==="string")localStorage.setItem(k,o.data[k]);
@@ -781,10 +840,10 @@ $("statsBody").addEventListener("click",e=>{
     toast("Đã khôi phục tiến độ.");setTimeout(()=>location.reload(),600);
   }
   else if(a==="copy-reports")copyText(reportText(),$("reportOut"),"Đã sao chép danh sách thẻ sai.");
-  else if(a==="del-report"){const k=b.dataset.k,p=b.dataset.p;if(k===dataKey){delete flags[p];persist(store,"flags",flags)}else{const s=mkStore(DECKS[k].prefix),f=s.get("flags",{});delete f[p];s.set("flags",f)}drawStats();render(false)}
+  else if(a==="del-report"){const k=b.dataset.k,p=b.dataset.p;if(k===dataKey){delete flags[p];saveFlags()}else{const s=mkStore(DECKS[k].prefix),f=s.get("flags",{});delete f[p];s.set("flags",f)}if(cfg&&cfg.view&&DATA.length)loadProgress();drawStats();render(false)}
   else if(a==="clear-reports"){
     if(Date.now()-clearArm>6000){clearArm=Date.now();b.textContent="Bấm lần nữa để xóa hết";setTimeout(()=>{if(b.isConnected)b.textContent="Xóa hết"},6000);return}
-    for(const k in DECKS)mkStore(DECKS[k].prefix).set("flags",{});flags={};drawStats();render(false);toast("Đã xóa danh sách báo cáo");
+    for(const k in DECKS)mkStore(DECKS[k].prefix).set("flags",{});flags={};if(cfg&&cfg.view&&DATA.length)loadProgress();drawStats();render(false);toast("Đã xóa danh sách báo cáo");
   }
 });
 
@@ -798,4 +857,4 @@ function dayCheck(){
 }
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")dayCheck()});
 setInterval(()=>{if(document.visibilityState==="visible"&&today()!==sessionDay)dayCheck()},60000);
-openDeck(DECKS[app.get("deck","phr")]?app.get("deck","phr"):"phr");
+openDeck(TABS[app.get("deck","phr")]?app.get("deck","phr"):"phr");

@@ -195,6 +195,11 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .flag svg{width:15px;height:15px}
 .flag:hover{opacity:1;color:var(--ink)}
 .flag[aria-pressed="true"]{color:var(--accent);opacity:1}
+.star{margin-right:-8px}.star[aria-pressed="true"]{color:var(--accent);opacity:1}.star[aria-pressed="true"] svg{fill:currentColor}
+.tab-star svg{width:15px;height:15px;vertical-align:-2px}.tab-star[aria-selected="true"] svg{fill:var(--accent);stroke:var(--accent)}
+#levels.scrollrow{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;padding-bottom:1px}
+#levels.scrollrow::-webkit-scrollbar{display:none}
+#levels.scrollrow .chip{flex:none}#levels.scrollrow .chip .n{display:inline}
 .face-foot{align-items:center;gap:8px}
 .rate{flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;min-width:0}
 .rate button{border:1px solid var(--rule);background:transparent;color:var(--ink);padding:5px 2px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:1px;font:700 12px var(--f-body);line-height:1.2;min-width:0}
@@ -309,6 +314,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (max-width:420px){.mode{letter-spacing:.04em;font-size:11px}.qcard{padding:18px 16px 16px}.tab{letter-spacing:.04em;padding-inline:7px}.tab .long{display:none}}
 @media (max-width:380px){
   .tab{letter-spacing:0;padding-inline:5px;font-size:11px}
+  .tab .long2{display:none}
   #levels{flex-wrap:wrap}#levels .chip .n{display:none}
   .dtable th{letter-spacing:0;white-space:normal}.dtable th,.dtable td{padding:6px 2px}
   .statbtn{padding:0 6px}
@@ -349,8 +355,10 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   <header class="masthead">
     <div class="topbar">
     <nav class="tabs" role="tablist">
-      <button class="tab" role="tab" id="tab-phr" data-deck="phr" aria-selected="true" aria-controls="panel"><span class="long">Oxford </span>Phrase List</button>
-      <button class="tab" role="tab" id="tab-w5" data-deck="w5" aria-selected="false" aria-controls="panel">Oxford 5000</button>
+      <button class="tab" role="tab" id="tab-phr" data-deck="phr" aria-selected="true" aria-controls="panel"><span class="long">Oxford </span>Phrase<span class="long2"> List</span></button>
+      <button class="tab" role="tab" id="tab-w5" data-deck="w5" aria-selected="false" aria-controls="panel"><span class="long">Oxford </span>5000</button>
+      <button class="tab" role="tab" id="tab-topic" data-deck="topic" aria-selected="false" aria-controls="panel">Chủ đề</button>
+      <button class="tab tab-star" role="tab" id="tab-mine" data-deck="mine" aria-selected="false" aria-controls="panel" aria-label="Danh sách của tôi" title="Danh sách của tôi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg></button>
     </nav>
     <button class="statbtn" id="statBtn" aria-label="Tiến độ và cài đặt" title="Tiến độ, sao lưu, cài đặt"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c.6 3.2-1.2 5.1-2.9 7C7.4 10.9 6 12.7 6 15.2 6 18.9 8.7 22 12 22s6-3.1 6-6.8c0-2.6-1.3-4.6-2.8-6.2-.2 1.7-1 2.9-2.2 3.5.4-3.4-.2-7.6-1-10.5z"/></svg><span id="streakNum">0</span></button>
     <button class="listbtn" id="listBtn" aria-label="Danh sách thẻ" title="Danh sách thẻ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor"/></svg></button>
@@ -371,7 +379,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
       <div class="slot cur" id="slotCur">
       <div class="card" id="card" tabindex="0" role="button" aria-label="Thẻ học, bấm để lật">
         <div class="face front">
-          <div class="face-top"><span class="lv" id="fLv">A1</span><span class="tag" id="fTag"></span><button class="flag" id="fFlag" aria-label="Báo thẻ sai" aria-pressed="false" title="Báo thẻ sai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg></button></div>
+          <div class="face-top"><span class="lv" id="fLv">A1</span><span class="tag" id="fTag"></span><button class="flag star" id="fStar" aria-label="Thêm vào danh sách của tôi" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg></button><button class="flag" id="fFlag" aria-label="Báo thẻ sai" aria-pressed="false" title="Báo thẻ sai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg></button></div>
           <div class="front-body">
             <div class="phrase" id="fPhrase"></div>
             <div class="pos-tag" id="fPos"></div>
@@ -383,7 +391,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
           <div class="face-foot"><button class="check" id="fCheck" aria-label="Đánh dấu đã thuộc" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></button></div>
         </div>
         <div class="face back">
-          <div class="face-top"><span class="lv" id="bLv">A1</span><span class="tag" id="bTag"></span><button class="flag" id="bFlag" aria-label="Báo thẻ sai" aria-pressed="false" title="Báo thẻ sai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg></button></div>
+          <div class="face-top"><span class="lv" id="bLv">A1</span><span class="tag" id="bTag"></span><button class="flag star" id="bStar" aria-label="Thêm vào danh sách của tôi" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg></button><button class="flag" id="bFlag" aria-label="Báo thẻ sai" aria-pressed="false" title="Báo thẻ sai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg></button></div>
           <div class="back-body">
             <div>
               <div class="label">Nghĩa</div>
