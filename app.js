@@ -50,7 +50,11 @@ function highlight(ex,p){
 }
 function posLine(d){return d.pos?d.pos.split(", ").map(p=>`<i>${esc(p)}</i>${POS_VI[p]?` (${POS_VI[p]})`:""}`).join(" · "):""}
 let toastT;
-function toast(msg){const t=$("toast");t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,2800)}
+function toast(msg,act){const t=$("toast");t.textContent=msg;
+  if(act){const b=document.createElement("button");b.className="toast-act";b.textContent=act.label;b.onclick=()=>{t.hidden=true;act.fn()};t.appendChild(b)}
+  t.classList.toggle("top",!$("reportDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden);
+  t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,act?5000:2800)}
+function cap(s){return s.charAt(0).toUpperCase()+s.slice(1)}
 function persist(s,k,v){if(s&&s.set(k,v))return true;toast("Bộ nhớ máy đã đầy, không lưu được tiến độ.");return false}
 
 /* ---------- filters ---------- */
@@ -82,7 +86,8 @@ function refilter(){if(!DATA.length)return;gen++;idx=0;buildDeck(st.curBy[ck()]?
    record per card: [due day, interval days, ease×100, reps in a row, lapses]
    Quên = again (due today, reps reset) · Nhớ mờ = hard (×1.2) · Nhớ chắc = good (×ease) */
 function plan(rec,r){
-  const t=today();let [due,ivl,ease,reps,lapses]=rec||[t,0,250,0,0];
+  const t=today();if(rec&&r>1&&rec[0]>t)return rec.slice(); /* practising ahead of schedule: keep the planned review */
+  let [due,ivl,ease,reps,lapses]=rec||[t,0,250,0,0];
   if(r===1){if(reps>0)lapses++;reps=0;ivl=0;ease=Math.max(130,ease-20);due=t}
   else if(r===2){ivl=reps===0?1:Math.max(ivl+1,Math.round(ivl*1.2));ease=Math.max(130,ease-15);reps++}
   else{const hard=Math.max(ivl+1,Math.round(ivl*1.2));ivl=reps===0?3:Math.max(hard+1,Math.round(Math.max(ivl,1)*ease/100));ease=Math.min(300,ease+5);reps++}
@@ -96,6 +101,8 @@ function srsState(p){
   const r=srs[p];if(!r)return["new","Thẻ mới"];
   const d=r[0]-today();return d<=0?["due","Cần ôn hôm nay"]:["later",`Ôn lại sau ${ivlText(d)}`];
 }
+function deckDone(){const x=store&&store.get("dd",null);return x&&x.d===today()?x.n:0}
+function noteDone(){if(store)persist(store,"dd",{d:today(),n:deckDone()+1})}
 function newDay(){const nd=store.get("newDay",null),t=today();return nd&&nd.d===t?nd:{d:t,c:0,x:0}}
 function newAllowance(){const nd=newDay();return Math.max(0,app.get("newPerDay",10)+(nd.x||0)-(nd.c||0))}
 function noteNew(){const nd=newDay();nd.c++;persist(store,"newDay",nd);bump("n")}
@@ -121,6 +128,7 @@ function reviewCandidates(){
     .sort((a,b)=>srs[DATA[a].p][0]-srs[DATA[b].p][0]||srs[DATA[b].p][4]-srs[DATA[a].p][4]);
   let fresh=ids.filter(i=>!srs[DATA[i].p]);
   if(st.shuffle)fresh=shuffled(fresh,rng(seed+t));
+  else fresh.sort((a,b)=>LEVELS.indexOf(DATA[a].lv)-LEVELS.indexOf(DATA[b].lv)||(DATA[b].o3|0)-(DATA[a].o3|0)||a-b);
   return{due,fresh:fresh.slice(0,newAllowance()),freshLeft:fresh.length};
 }
 function updateBadge(){
@@ -134,12 +142,12 @@ function rate(r){
   const L=viewList();if(!L.length||sliding||loading)return;
   const now=performance.now();if(now-lastRateAt<450)return;lastRateAt=now;
   const i=L[viewIdx()],p=DATA[i].p,prev=srs[p];
-  srs[p]=plan(prev,r);saveSrs();bump("r");if(!prev)noteNew();
+  srs[p]=plan(prev,r);saveSrs();bump("r");noteDone();if(!prev)noteNew();
   if(mode==="review"){
     const R0=rv;
     slide(1,()=>{if(rv!==R0||mode!=="review"){render(true);return}const q=rv.queue;if(q[0]===i){q.shift();rv.done++;if(r===1)q.splice(Math.min(3,q.length),0,i)}render(true)});
   }else{
-    if(deck.length<2){render(true);toast(r===1?"Thẻ này sẽ hiện lại trong bài ôn hôm nay":`Đã hẹn ôn lại sau ${ivlText(srs[p][1])}`);return}
+    if(deck.length<2){render(true);toast(r===1?"Thẻ này sẽ hiện lại trong bài ôn hôm nay":`Đã hẹn ôn lại sau ${ivlText(srs[p][0]-today())}`);return}
     slide(1);
   }
 }
@@ -148,6 +156,7 @@ function rate(r){
 function viewList(){return mode==="review"?(rv?rv.queue:[]):deck}
 function viewIdx(){return mode==="review"?0:idx}
 function curId(){const L=viewList();return L.length?L[viewIdx()]:-1}
+function answerUp(){return st.backFirst?!flipped:flipped}
 
 function emptyHTML(){
   if(loading)return"<b>Đang tải danh sách…</b>";
@@ -158,17 +167,19 @@ function emptyHTML(){
     const c=reviewCandidates(),t=today();
     let tomorrow=0;for(const i of ids){const p=DATA[i].p,r=srs[p];if(r&&r[0]===t+1&&!known.has(p))tomorrow++}
     const head=rv&&rv.done?`<h3>Xong bài ôn hôm nay!</h3><p>Bạn vừa ôn ${rv.done} lượt thẻ.</p>`:`<h3>Hôm nay không còn thẻ nào cần ôn.</h3>`;
-    const more=c.freshLeft>0?`<button class="btn primary" data-act="more-new">Học thêm 10 thẻ mới</button>`:"";
+    const more=c.freshLeft>0?`<button class="btn primary" data-act="more-new">Học thêm ${Math.min(10,c.freshLeft)} thẻ mới</button>`:"";
     return `<div class="done">${head}<p>Ngày mai có ${tomorrow} thẻ đến hạn.</p><div class="acts">${more}<button class="btn" data-act="go-quiz">Kiểm tra nhanh</button><button class="btn" data-act="go-cards">Lướt thẻ</button></div></div>`;
   }
-  return query?`<b>Không tìm thấy “${esc(query)}”.</b><br>Thử từ khác hoặc chọn mức “Tất cả”.`:`<b>Bạn đã thuộc hết ${cfg?cfg.unit:"thẻ"} ở mức này.</b><br>Tắt “Ẩn từ đã thuộc” hoặc chọn mức khác để ôn lại.`;
+  if(query){const tips=[];if(st.level!=="all")tips.push("chọn mức “Tất cả”");if(st.only3000&&cfg.has3000)tips.push("tắt “Chỉ Oxford 3000”");if(st.hideKnown)tips.push("tắt “Ẩn thẻ đã thuộc”");
+    return`<b>Không tìm thấy “${esc(query)}”.</b><br>Thử ${cfg.unit} khác${tips.length?" hoặc "+tips.join(", "):""}.`}
+  return`<b>Bạn đã thuộc hết ${cfg?cfg.unit:"thẻ"} ở mức này.</b><br>Tắt “Ẩn thẻ đã thuộc” hoặc chọn mức khác để ôn lại.`;
 }
 function renderProgress(){
   $("progressRow").hidden=mode==="quiz";
   if(mode==="review"){
-    const left=rv?rv.queue.length:0,done=rv?rv.done:0,L=app.get("log",{})[today()]||[0];
+    const left=rv?rv.queue.length:0,done=rv?rv.done:0;
     $("pos").textContent=`Còn ${left} thẻ`;$("posBar").style.width=(left+done?done/(left+done)*100:100)+"%";
-    $("knownBar").style.width="0";$("knownCount").textContent=`Hôm nay đã ôn ${L[0]} lượt`;return;
+    $("knownBar").style.width="0";$("knownCount").textContent=`Hôm nay đã ôn ${deckDone()} lượt`;return;
   }
   const has=deck.length>0,total=deck.length;
   $("pos").textContent=has?`${idx+1} / ${total}`:"0 / 0";
@@ -181,10 +192,12 @@ function render(resetFlip){
   if(mode==="quiz")return;
   const L=viewList(),has=L.length>0&&!loading;
   $("drag").hidden=!has;$("empty").hidden=has;
+  if(resetFlip||!has){flipped=!!st.backFirst;const c=$("card");c.style.transition="none";c.classList.toggle("flipped",flipped);c.classList.remove("seen");void c.offsetWidth;c.style.transition=""}
   if(!has){$("emptyText").innerHTML=emptyHTML();return}
   const id=L[viewIdx()],d=DATA[id];
   if(mode==="cards"){st.cur=id;store.set("cur",id);if(!query){st.curBy[ck()]=id;store.set("curBy",st.curBy)}}
-  if(resetFlip){flipped=st.backFirst;const c=$("card");c.style.transition="none";c.classList.toggle("flipped",flipped);void c.offsetWidth;c.style.transition=""}
+  $("card").classList.toggle("rev",!!st.backFirst);
+  const host=$(st.backFirst?"fCheck":"bCheck").parentNode;if($("rate").parentNode!==host)host.appendChild($("rate"));
   const [s,label]=srsState(d.p),k=known.has(d.p),f=!!flags[d.p];
   for(const p of ["f","b"]){const e=$(p+"Lv");e.textContent=d.lv.toUpperCase();e.style.setProperty("--lvc",LV_COLOR[d.lv]);
     const c=$(p+"Check");c.setAttribute("aria-pressed",k);c.setAttribute("aria-label",k?"Bỏ đánh dấu đã thuộc":"Đánh dấu đã thuộc");c.title=k?"Đã thuộc":"Đánh dấu đã thuộc";
@@ -194,12 +207,14 @@ function render(resetFlip){
   $("fPos").innerHTML=posLine(d);$("fPos").hidden=!d.pos;
   $("bVi").textContent=d.vi||"";$("bPhrase").innerHTML=esc(d.p)+(d.pos?" · <i>"+esc(d.pos)+"</i>":"");
   $("bEx").innerHTML=highlight(d.ex||"",d.p);$("bExVi").textContent=d.exvi||"";
-  $("ri1").textContent="lại hôm nay";$("ri2").textContent=ivlText(plan(srs[d.p],2)[1]);$("ri3").textContent=ivlText(plan(srs[d.p],3)[1]);
+  {const t=today(),a=plan(srs[d.p],2)[0]-t,b=plan(srs[d.p],3)[0]-t;let ta=ivlText(a),tb=ivlText(b);if(ta===tb&&a!==b){ta=a+" ngày";tb=b+" ngày"}
+   $("ri1").textContent="lại hôm nay";$("ri2").textContent=ta;$("ri3").textContent=tb}
   const n=L.length;
   if(mode==="cards"){$("slotPrev").hidden=$("slotNext").hidden=n<2;if(n>1){mini($("miniPrev"),L[(idx-1+n)%n]);mini($("miniNext"),L[(idx+1)%n])}}
   else{$("slotPrev").hidden=true;$("slotNext").hidden=n<2;if(n>1)mini($("miniNext"),L[1])}
   fitStage();
 }
+try{document.fonts.ready.then(()=>{if(mode!=="quiz"&&!$("drag").hidden)fitStage()})}catch(e){}
 let rzT;addEventListener("resize",()=>{clearTimeout(rzT);rzT=setTimeout(()=>{if(mode!=="quiz"&&!$("drag").hidden)fitStage()},150)});
 /* grow the card when a long meaning/example would not fit (small phones); faces overflow at the bottom only */
 function fitStage(){
@@ -208,15 +223,20 @@ function fitStage(){
   if(extra>0)box.style.minHeight=(box.clientHeight+extra+2)+"px";
 }
 function go(dir){if(!deck.length)return;idx=(idx+dir+deck.length)%deck.length;render(true)}
-function flip(){flipped=!flipped;$("card").classList.toggle("flipped",flipped)}
+function flip(){flipped=!flipped;const c=$("card");c.classList.toggle("flipped",flipped);if(answerUp())c.classList.add("seen")}
 function toggleKnown(){
   if(sliding||loading)return;
   const id=curId();if(id<0)return;const p=DATA[id].p;
   if(known.has(p))known.delete(p);else known.add(p);
   persist(store,"known",[...known]);
-  if(mode==="review"&&known.has(p)){rv.queue.shift();
-    if(!srs[p]){const c=reviewCandidates(),add=c.fresh.find(j=>!rv.queue.includes(j));if(add!==undefined)rv.queue.push(add)}
-    render(true);return}
+  if(mode==="review"&&known.has(p)){const R0=rv,K=dataKey;let add;rv.queue.shift();
+    if(!srs[p]){const c=reviewCandidates();add=c.fresh.find(j=>!rv.queue.includes(j));if(add!==undefined)rv.queue.push(add)}
+    render(true);
+    toast(`Đã đánh dấu thuộc “${p}”.`,{label:"Hoàn tác",fn:()=>{
+      if(loading||sliding||dataKey!==K||!known.has(p))return;known.delete(p);persist(store,"known",[...known]);
+      if(mode==="review"&&rv===R0){if(add!==undefined){const k=rv.queue.lastIndexOf(add);if(k>0)rv.queue.splice(k,1)}rv.queue.unshift(id)}
+      render(true)}});
+    return}
   if(mode==="cards"&&st.hideKnown&&known.has(p)){const nextId=deck[idx+1];buildDeck(nextId===undefined?-1:nextId);render(true)}else render(false);
 }
 
@@ -257,7 +277,7 @@ async function openDeck(key){
   }
   loading=false;dataKey=key;
   DATA=cfg.data();store=mkStore(cfg.prefix);
-  known=new Set(store.get("known",[]));srs=store.get("srs",{});flags=store.get("flags",{});
+  known=new Set(store.get("known",[]));srs=store.get("srs",{});flags=store.get("flags",{});migrateKeys();
   st={level:store.get("level","all"),shuffle:store.get("shuffle",false),hideKnown:store.get("hideKnown",false),backFirst:store.get("backFirst",false),
       only3000:!!cfg.has3000&&store.get("only3000",false),cur:store.get("cur",null),curBy:store.get("curBy",{})};
   if(!LEVELS.includes(st.level))st.level="all";
@@ -266,6 +286,15 @@ async function openDeck(key){
   $("only3000").hidden=!cfg.has3000;
   query="";$("search").value="";idx=0;
   renderLevels();buildDeck(st.curBy[ck()]??(st.cur==null?-1:st.cur));setMode(mode);
+}
+/* progress saved under the old all-lowercase headwords (monday, tv, i'm sorry…) moves to the new spelling */
+function migrateKeys(){
+  const LEG={"Wi-Fi":"wi-fi™"};let ch=0;
+  for(const d of DATA){const p=d.p,o=LEG[p]||p.toLowerCase();if(o===p)continue;
+    if(srs[o]){if(!srs[p])srs[p]=srs[o];delete srs[o];ch|=1}
+    if(known.has(o)){known.delete(o);known.add(p);ch|=2}
+    if(flags[o]){if(!flags[p])flags[p]=flags[o];delete flags[o];ch|=4}}
+  if(ch&1)store.set("srs",srs);if(ch&2)store.set("known",[...known]);if(ch&4)store.set("flags",flags);
 }
 document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{if(t.dataset.deck!==deckKey||(loadFailed&&!loading))openDeck(t.dataset.deck)});
 
@@ -341,7 +370,7 @@ document.addEventListener("keydown",e=>{
   if(e.key===" "||e.key==="Enter"){if(e.target.tagName==="BUTTON"&&e.target.id!=="card")return;e.preventDefault();flip()}
   else if(e.key==="ArrowRight"&&mode==="cards")slide(1);else if(e.key==="ArrowLeft"&&mode==="cards")slide(-1);
   else if(k==="p")speakCurrent();else if(k==="k")toggleKnown();
-  else if(flipped&&["1","2","3"].includes(e.key))rate(+e.key);
+  else if(answerUp()&&["1","2","3"].includes(e.key))rate(+e.key);
 });
 
 /* ---------- card stack: tap = flip; drag left/right = next/previous (Thẻ mode only) ---------- */
@@ -380,7 +409,9 @@ drag.addEventListener("pointermove",e=>{
 function endDrag(e){
   if(!ds||e.pointerId!==ds.id)return;const d=ds;ds=null;
   if(!d.moved){if(e.type!=="pointerup")return;
-    if(mode==="cards"&&d.t.closest("#slotPrev"))slide(-1);else if(mode==="cards"&&d.t.closest("#slotNext"))slide(1);else if(d.t.closest("#slotCur"))flip();return}
+    if(mode==="cards"&&deck.length>1){const r=$("card").getBoundingClientRect();if(e.clientX<r.left){slide(-1);return}if(e.clientX>r.right){slide(1);return}}
+    if(mode==="cards"&&d.t.closest("#slotPrev"))slide(-1);else if(mode==="cards"&&d.t.closest("#slotNext"))slide(1);
+    else if(d.t.closest("#slotCur")&&performance.now()-lastRateAt>500)flip();return}
   drag.classList.remove("dragging");
   if(Math.abs(d.dx)>Math.min(90,drag.offsetWidth*.22)&&deck.length>1)slide(d.dx<0?1:-1);else $("slotCur").style.transform="";
 }
@@ -427,9 +458,11 @@ function renderQuizTypes(){
 function renderQuiz(){
   renderQuizTypes();const c=$("qcard");
   if(!qz){c.innerHTML="";return}
+  if(qz.phase==="done"&&!qz.items.length){c.innerHTML=`<div class="qempty">${emptyHTML()}</div>`;return}
+  const U=cfg.unit;
   if(qz.phase==="done"){
     const n=qz.ans.length,ok=qz.ans.filter(a=>a.ok).length,wrong=qz.ans.filter(a=>!a.ok);
-    const msg=!n?"Không có thẻ nào để kiểm tra ở mức này.":ok===n?"Tuyệt vời, đúng hết!":(ok>=n*.7?"Làm tốt lắm! ":"")+"Các từ sai đã được đưa vào bài ôn hôm nay.";
+    const msg=!n?"Không có thẻ nào để kiểm tra ở mức này.":ok===n?"Tuyệt vời, đúng hết!":(ok>=n*.7?"Làm tốt lắm! ":"")+`Các ${U} sai đã được đưa vào bài ôn hôm nay.`;
     c.innerHTML=`<div class="qhead"><span>Kết quả</span><span>${esc(cfg.name)}</span></div>
       <div class="qresult"><div class="score">${ok}<small>/${n}</small></div><p>${msg}</p>
       ${wrong.length?`<ul class="qwrong">${wrong.map(a=>`<li><b>${esc(DATA[a.id].p)}</b><span>${esc(DATA[a.id].vi)}</span></li>`).join("")}</ul>`:""}</div>
@@ -439,14 +472,14 @@ function renderQuiz(){
   const it=qz.items[qz.i],d=DATA[it.id],fb=qz.phase==="fb",ok=fb&&qz.ans[qz.ans.length-1].ok;
   const right=qz.ans.filter(a=>a.ok).length;
   let prompt="";
-  if(it.kind==="mean")prompt=`<div class="ask">Nghĩa của từ này là gì?</div><div class="phrase">${esc(d.p)}</div><div class="ipa-row"><span class="ipa">${esc(d.ipa||"")}</span><button class="speak" data-q="say" aria-label="Phát âm">${SPK}</button></div>`;
-  else if(it.kind==="word")prompt=`<div class="ask">Từ nào có nghĩa là</div><div class="vi">${esc(d.vi)}</div>`;
-  else if(it.kind==="listen")prompt=`<div class="ask">Nghe rồi chọn từ đúng</div><button class="speak big" data-q="say" aria-label="Nghe lại">${SPK}</button>`;
-  else prompt=`<div class="ask">Nghe rồi gõ lại từ</div><button class="speak big" data-q="say" aria-label="Nghe lại">${SPK}</button><div class="note">Gợi ý nghĩa: ${esc(d.vi)}</div>`;
+  if(it.kind==="mean")prompt=`<div class="ask">Nghĩa của ${U} này là gì?</div><div class="phrase">${esc(d.p)}</div><div class="ipa-row"><span class="ipa">${esc(d.ipa||"")}</span><button class="speak" data-q="say" aria-label="Phát âm">${SPK}</button></div>`;
+  else if(it.kind==="word")prompt=`<div class="ask">${cap(U)} nào có nghĩa là</div><div class="vi">${esc(d.vi)}</div>`;
+  else if(it.kind==="listen")prompt=`<div class="ask">Nghe rồi chọn ${U} đúng</div><button class="speak big" data-q="say" aria-label="Nghe lại">${SPK}</button>`;
+  else prompt=`<div class="ask">Nghe rồi gõ lại ${U}</div><button class="speak big" data-q="say" aria-label="Nghe lại">${SPK}</button><div class="note">Gợi ý nghĩa: ${esc(d.vi)}</div>`;
   let body="";
   if(it.kind==="spell"){
     const cls=fb?(ok?" ok":" bad"):"";
-    body=`<input class="qinput${cls}" id="qInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="gõ từ bạn nghe được" aria-label="Từ bạn nghe được" ${fb?"disabled":""} value="${fb?esc(qz.given||""):""}">
+    body=`<input class="qinput${cls}" id="qInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="gõ ${U} bạn nghe được" aria-label="${cap(U)} bạn nghe được" ${fb?"disabled":""} value="${fb?esc(qz.given||""):""}">
       ${fb?"":`<div class="qactions"><button class="btn" data-q="skip">Không biết</button><button class="btn primary" data-q="check">Kiểm tra</button></div>`}`;
   }else{
     body=`<div class="qopts">${qz.opts.map((o,n)=>{let cls="";if(fb){if(o===it.id)cls=" ok";else if(o===qz.given)cls=" bad"}
@@ -459,27 +492,35 @@ function renderQuiz(){
   c.innerHTML=`<div class="qhead"><span>Câu ${qz.i+1}/${qz.items.length} · ${QKIND_VI[it.kind]}</span><span>Đúng ${right}</span></div>
     <div class="qprompt">${prompt}</div>${body}${feedback}`;
   if(!fb&&(it.kind==="listen"||it.kind==="spell"))setTimeout(()=>{if(mode==="quiz"&&qz&&qz.items[qz.i]===it&&qz.phase==="q")speakId(it.id,c.querySelector(".speak"))},250);
-  if(fb){const nb=$("qNext");if(nb)nb.focus({preventScroll:true})}
+  if(fb){const nb=$("qNext");if(nb){nb.focus({preventScroll:true});requestAnimationFrame(()=>{const r=nb.getBoundingClientRect();if(r.bottom>innerHeight-8)nb.scrollIntoView({block:"end",behavior:reduce?"auto":"smooth"})})}}
   else if(it.kind==="spell"){const inp=$("qInput");if(inp&&matchMedia("(pointer:fine)").matches)inp.focus({preventScroll:true})}
 }
 /* answer normalisation for Chính tả. ph = the target uses sb/sth placeholders, which the learner may type out or leave out */
 const PHW="sb|sth|sb's|sth's|one's|somebody|someone|something|somebody's|someone's|something's|yourself|oneself";
+const PHG=new RegExp("\\b("+PHW+")(\\/("+PHW+"))+\\b","g");
 function hasPh(p){return /(^|[^a-z])(sb|sth|sb's|sth's|one's)([^a-z]|$)/i.test(p)}
-function normAns(s,ph){
+function normAns(s,ph,self){
   s=String(s||"").toLowerCase().replace(/[’‘`]/g,"'").replace(/…|\.\.\./g," ");
   if(ph){
-    s=s.replace(new RegExp("\\b("+PHW+")(\\/("+PHW+"))+\\b","g")," ")
-       .replace(/\bsomething('s)?\b/g,"sth$1").replace(/\b(somebody|someone)('s)?\b/g,"sb$2");
+    s=s.replace(PHG," ").replace(/\bsomething('s)?\b/g,"sth$1").replace(/\b(somebody|someone)('s)?\b/g,"sb$2");
   }
   s=s.replace(/[^a-z0-9' ]+/g," ");
-  if(ph)s=s.replace(/(^| )(sth|sb|sb's|sth's|one's|yourself|oneself)(?= |$)/g," ").replace(/(^| )(sth|sb|sb's|sth's|one's|yourself|oneself)(?= |$)/g," ");
+  if(ph){const re=new RegExp("(^| )(sth|sb|sb's|sth's|one's"+(self?"|yourself|oneself":"")+")(?= |$)","g");s=s.replace(re," ").replace(re," ")}
   return s.replace(/\s+/g," ").trim();
 }
+/* 'such a/an…' → 'such a…', 'such an…' (placeholder groups like sb/sth are handled by normAns) */
+const PHW1=new RegExp("^("+PHW+")$","i");
+function slashAlts(t){
+  const re=/([a-z']+)((?:\/[a-z']+)+)/gi;let m;
+  while((m=re.exec(t))){const opts=[m[1],...m[2].slice(1).split("/")];if(opts.some(o=>PHW1.test(o)))continue;
+    return opts.flatMap(o=>slashAlts(t.slice(0,m.index)+o+t.slice(m.index+m[0].length))).slice(0,16)}
+  return[t];
+}
 function spellOk(answer,target){
-  const ph=hasPh(target),a=normAns(answer,ph);if(!a)return false;
-  const ts=[target,target.replace(/\([^)]*\)/g," "),target.replace(/[()]/g,"")].map(t=>normAns(t,ph));
-  const j=x=>x.replace(/[' ]/g,"");
-  return ts.some(t=>t&&(a===t||j(a)===j(t)));
+  const ph=hasPh(target),self=(target.toLowerCase().match(PHG)||[]).some(g=>/yourself|oneself/.test(g)),a=normAns(answer,ph,self);if(!a)return false;
+  const base=[target,target.replace(/\([^)]*\)/g," "),target.replace(/[()]/g,"")];
+  const ts=new Set();for(const b of base)for(const t of [b,...slashAlts(b)])for(const h of [t,t.replace(/-/g,"")])ts.add(normAns(h,ph,self));
+  return ts.has(a);
 }
 function answer(choice){
   if(!qz||qz.phase!=="q"||loading||!DATA.length)return;const it=qz.items[qz.i],d=DATA[it.id];
@@ -493,12 +534,12 @@ function answer(choice){
   renderQuiz();
 }
 function nextQuestion(){if(!qz||loading)return;stopAll();qz.i++;if(qz.i>=qz.items.length){qz.phase="done"}else{qz.phase="q";prepQuestion()}renderQuiz()}
-$("qtypes").addEventListener("click",e=>{const b=e.target.closest("[data-qt]");if(!b)return;app.set("qtype",b.dataset.qt);stopAll();startQuiz()});
+$("qtypes").addEventListener("click",e=>{const b=e.target.closest("[data-qt]");if(!b)return;app.set("qtype",b.dataset.qt);if(!DATA.length||loading){renderQuizTypes();return}stopAll();startQuiz()});
 $("qcard").addEventListener("click",e=>{
   const o=e.target.closest("[data-o]");if(o){answer(+o.dataset.o);return}
-  const b=e.target.closest("[data-q]");if(!b)return;const a=b.dataset.q;
+  const b=e.target.closest("[data-q]");if(!b||!DATA.length||loading)return;const a=b.dataset.q;
   if(a==="say"&&qz&&qz.items[qz.i])speakId(qz.items[qz.i].id,b);
-  else if(a==="check"){const v=$("qInput").value;if(!v.trim()){$("qInput").focus();toast("Gõ từ bạn nghe được, hoặc bấm Không biết.");return}answer(v)}
+  else if(a==="check"){const v=$("qInput").value;if(!v.trim()){$("qInput").focus();toast(`Gõ ${cfg.unit} bạn nghe được, hoặc bấm Không biết.`);return}answer(v)}
   else if(a==="skip")answer("");
   else if(a==="next")nextQuestion();
   else if(a==="new")startQuiz();
@@ -515,23 +556,35 @@ function quizKey(e){
 
 /* ---------- word list ---------- */
 function lockScroll(on){document.body.style.overflow=on?"hidden":""}
+const LS={rows:[],h:56,a:-1,b:-1};
+function rowHTML(n,top){const d=DATA[deck[n]];
+  return`<button class="row${n===idx&&mode==="cards"?" cur":""}" data-n="${n}" style="top:${top}px"><span class="no">${n+1}</span><span class="w">${esc(d.p)}<span class="ipa2">${esc(d.ipa||"")}</span></span><span class="m">${esc(d.vi||"")}</span>${known.has(d.p)?'<span class="k" aria-label="đã thuộc">✓</span>':""}</button>`}
 function drawList(f){
   const q=fold(f.trim()),lvl=(st.level==="all"?"Tất cả":st.level.toUpperCase())+(st.only3000&&cfg.has3000?" · Oxford 3000":"");
   $("sheetTitle").textContent=`${lvl} · ${deck.length.toLocaleString("vi-VN")} ${cfg.unit}`;
-  let h="";
-  for(let n=0;n<deck.length;n++){const d=DATA[deck[n]];
-    if(q&&!fold(d.p).includes(q)&&!fold(d.vi).includes(q))continue;
-    h+=`<button class="row${n===idx&&mode==="cards"?" cur":""}" data-n="${n}"><span class="no">${n+1}</span><span class="w">${esc(d.p)}<span class="ipa2">${esc(d.ipa||"")}</span></span><span class="m">${esc(d.vi||"")}</span>${known.has(d.p)?'<span class="k" aria-label="đã thuộc">✓</span>':""}</button>`}
-  $("list").innerHTML=h||'<p class="list-empty">Không có từ nào khớp.</p>';
+  const rows=[];for(let n=0;n<deck.length;n++){if(q){const d=DATA[deck[n]];if(!fold(d.p).includes(q)&&!fold(d.vi).includes(q))continue}rows.push(n)}
+  LS.rows=rows;LS.a=LS.b=-1;const L=$("list");
+  if(!rows.length){L.innerHTML=`<p class="list-empty">Không có ${cfg.unit} nào khớp.</p>`;return}
+  L.innerHTML=`<div class="vlist">${rowHTML(rows[0],0)}</div>`;
+  const r0=L.querySelector(".row");LS.h=r0.offsetHeight||56;
+  L.firstChild.style.height=rows.length*LS.h+"px";paintList();
 }
+function paintList(){
+  const L=$("list"),box=L.firstChild;if(!box||!box.classList||!box.classList.contains("vlist"))return;
+  const h=LS.h,a=Math.max(0,Math.floor(L.scrollTop/h)-15),b=Math.min(LS.rows.length,Math.ceil((L.scrollTop+(L.clientHeight||innerHeight))/h)+15);
+  if(a===LS.a&&b===LS.b)return;LS.a=a;LS.b=b;
+  let s="";for(let k=a;k<b;k++)s+=rowHTML(LS.rows[k],k*h);box.innerHTML=s;
+}
+let lsRaf=0;$("list").addEventListener("scroll",()=>{if(!lsRaf)lsRaf=requestAnimationFrame(()=>{lsRaf=0;paintList()})},{passive:true});
 function openList(){
   if(!DATA.length)return;stopAll();
-  $("listFilter").value="";drawList("");$("sheet").hidden=false;lockScroll(true);
-  const c=$("list").querySelector(".row.cur");if(c)c.scrollIntoView({block:"center"});
+  $("sheet").hidden=false;lockScroll(true);$("listFilter").value="";drawList("");
+  const L=$("list"),k=mode==="cards"?LS.rows.indexOf(idx):-1;
+  L.scrollTop=k>=0?Math.max(0,k*LS.h-(L.clientHeight-LS.h)/2):0;paintList();
 }
 function closeList(){$("sheet").hidden=true;lockScroll(false)}
 $("listBtn").onclick=openList;$("sheetClose").onclick=closeList;
-let lt;$("listFilter").addEventListener("input",e=>{clearTimeout(lt);lt=setTimeout(()=>{drawList(e.target.value);$("list").scrollTop=0},120)});
+let lt;$("listFilter").addEventListener("input",e=>{clearTimeout(lt);lt=setTimeout(()=>{drawList(e.target.value);$("list").scrollTop=0;paintList()},120)});
 $("list").addEventListener("click",e=>{const r=e.target.closest(".row");if(!r)return;const n=+r.dataset.n;closeList();if(mode!=="cards")setMode("cards");idx=n;render(true)});
 
 /* ---------- report a wrong card ---------- */
@@ -597,8 +650,8 @@ function drawStats(){
     <div class="chartwrap" id="chartwrap"><div class="chart-max">${top?`Cao nhất: ${top} lượt/ngày`:"Chưa có lượt nào trong 14 ngày qua"}</div><div class="chart" id="chart">${bars}</div><div class="chart-x">${xl}</div></div>
   </section>
   <section class="sec"><h3>Từng bộ thẻ</h3>
-    <div class="tblwrap"><table class="dtable"><thead><tr><th>Bộ</th><th>Mới</th><th>Đang học</th><th>Đã thuộc</th><th>Cần ôn</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="note">“Cần ôn” tính mọi mức A1–C1. Ngày mai đến hạn: ${tomLine}.</p>
+    <div class="tblwrap"><table class="dtable"><thead><tr><th>Bộ</th><th>Mới</th><th>Đang học</th><th>Đã thuộc</th><th>Đến hạn</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="note">“Đến hạn” là thẻ đã học tới ngày ôn, tính mọi mức A1–C1, chưa gồm thẻ mới mỗi ngày. Ngày mai đến hạn: ${tomLine}.</p>
   </section>
   <section class="sec"><h3>Cài đặt</h3>
     <div class="setrow"><div>Thẻ mới mỗi ngày<div class="note">Số thẻ chưa học được thêm vào bài ôn mỗi ngày, cho mỗi bộ thẻ.</div></div>
@@ -616,7 +669,7 @@ function drawStats(){
     ${R.length?`<ul class="rlist">${R.map(r=>`<li><div><b>${esc(r.p)}</b> <small>${esc(DECKS[r.k].name)} · ${esc(r.t.map(x=>REPORT_TYPES[x]||x).join(", ")||"Ghi chú")}${r.n?` — ${esc(r.n)}`:""}</small></div><button class="linkbtn" data-act="del-report" data-k="${r.k}" data-p="${esc(r.p)}">Xóa</button></li>`).join("")}</ul>
       <div class="acts" style="justify-content:flex-start"><button class="btn primary" data-act="copy-reports">Sao chép danh sách</button><button class="btn danger" data-act="clear-reports" id="clearReports">Xóa hết</button></div>
       <textarea class="code" id="reportOut" readonly hidden aria-label="Danh sách báo cáo"></textarea>
-      <p class="note">Gửi danh sách này cho Claude để sửa các thẻ sai.</p>`
+      <p class="note">Dán danh sách này vào cuộc trò chuyện với Claude để sửa các thẻ sai.</p>`
     :`<p class="note">Chưa có thẻ nào bị báo sai. Khi thấy IPA, nghĩa hay ví dụ chưa đúng, bấm biểu tượng lá cờ ở góc trên bên phải thẻ.</p>`}
   </section>`;
   $("backupFile").onchange=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$("backupIn").value=String(r.result||"");toast("Đã đọc file. Bấm Khôi phục để dùng bản sao lưu này.")};r.readAsText(f)};
@@ -680,7 +733,7 @@ try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}ca
 fillVoices();updateStreak();
 function dayCheck(){
   if(!DATA.length||loading)return;updateStreak();
-  if(today()!==sessionDay){sessionDay=today();if(mode==="review")startReview();if(mode!=="quiz")render(false)}
+  if(today()!==sessionDay){sessionDay=today();if(mode==="review"){startReview();render(true)}else if(mode!=="quiz")render(false)}
   updateBadge();renderProgress();
 }
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")dayCheck()});

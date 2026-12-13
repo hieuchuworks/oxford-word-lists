@@ -315,7 +315,19 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .back-body{gap:10px;padding-block:8px}.back .vi{font-size:clamp(20px,5.6vw,26px)}.ex-en{font-size:15px}
   .rate button{padding:3px 2px}.front-body{padding-block:10px}
 }
-.row{content-visibility:auto;contain-intrinsic-size:auto 56px}
+.vlist{position:relative}
+.vlist .row{position:absolute;left:0;right:0}
+.row .w{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toast{pointer-events:none;display:flex;align-items:center;justify-content:center;gap:12px;width:max-content}
+.toast.top{bottom:auto;top:calc(14px + env(safe-area-inset-top,0px))}
+.toast-act{pointer-events:auto;background:none;border:0;color:var(--paper);font:700 13px var(--f-body);text-decoration:underline;text-underline-offset:3px;padding:4px 2px;cursor:pointer;flex:none}
+.card.rev:not(.seen) #bPhrase{visibility:hidden}
+.card.rev:not(.seen) .ex-en mark{color:transparent;background:var(--line);border-bottom-color:transparent}
+.qempty{flex:1;display:grid;place-items:center;text-align:center;color:var(--muted);font-style:italic;padding:24px 8px}
+.qwrong li{flex-wrap:wrap}
+.qwrong b{flex:0 1 auto;overflow-wrap:anywhere}
+.qwrong span{white-space:normal;overflow:visible;flex:1 1 12em}
+@media (pointer:coarse){input,select,textarea{font-size:16px!important}}
 </style>
 </head>
 <body>
@@ -327,7 +339,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
       <button class="tab" role="tab" id="tab-w5" data-deck="w5" aria-selected="false" aria-controls="panel">Oxford 5000</button>
     </nav>
     <button class="statbtn" id="statBtn" aria-label="Tiến độ và cài đặt" title="Tiến độ, sao lưu, cài đặt"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c.6 3.2-1.2 5.1-2.9 7C7.4 10.9 6 12.7 6 15.2 6 18.9 8.7 22 12 22s6-3.1 6-6.8c0-2.6-1.3-4.6-2.8-6.2-.2 1.7-1 2.9-2.2 3.5.4-3.4-.2-7.6-1-10.5z"/></svg><span id="streakNum">0</span></button>
-    <button class="listbtn" id="listBtn" aria-label="Danh sách từ" title="Danh sách từ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor"/></svg></button>
+    <button class="listbtn" id="listBtn" aria-label="Danh sách thẻ" title="Danh sách thẻ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor"/></svg></button>
     </div>
   </header>
 
@@ -392,12 +404,12 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     <div class="bottom">
       <div class="filters" id="toolsRow">
         <button class="tool" id="shuffle" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>Xáo trộn</button>
-        <button class="tool" id="hideKnown" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10 10 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-3 4.2M6.6 6.6C4.3 8 2.7 10.2 2 12c1 2.5 5 7 10 7 1.7 0 3.3-.5 4.6-1.3"/></svg>Ẩn từ đã thuộc</button>
+        <button class="tool" id="hideKnown" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10 10 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-3 4.2M6.6 6.6C4.3 8 2.7 10.2 2 12c1 2.5 5 7 10 7 1.7 0 3.3-.5 4.6-1.3"/></svg>Ẩn thẻ đã thuộc</button>
         <button class="tool" id="backFirst" aria-pressed="false" title="Hiện mặt nghĩa trước">Lật ngược thẻ</button>
         <button class="tool" id="only3000" aria-pressed="false" title="Chỉ học 3000 từ cơ bản nhất" hidden>Chỉ Oxford 3000</button>
       </div>
       <div class="filters">
-        <label class="field" for="search" id="searchField"><span>Tìm</span><input id="search" type="search" placeholder="gõ từ cần tìm…" autocomplete="off" spellcheck="false"></label>
+        <label class="field" for="search" id="searchField"><span>Tìm</span><input id="search" type="search" placeholder="gõ từ hoặc nghĩa cần tìm…" autocomplete="off" spellcheck="false"></label>
         <label class="field" for="voice"><span>Giọng đọc</span><select id="voice"></select></label>
       </div>
       <div class="progress" id="progressRow"><span id="pos">0 / 0</span><div class="bar"><b id="knownBar"></b><i id="posBar"></i></div><span id="knownCount">0 đã thuộc</span></div>
