@@ -123,7 +123,10 @@ function persist(s,k,v){if(s&&s.set(k,v))return true;toast("Bộ nhớ máy đã
 function fval(d){return cfg.topics?d.tk:d.lv}
 function inFilter(i){const d=DATA[i];return (st.level==="all"||fval(d)===st.level)&&(!st.only3000||!cfg.has3000||d.o3===1)}
 function filterKeys(){return cfg.topics?["all",...window.TOPICS.map((_,n)=>"t"+n)]:LEVELS}
-function filterLabel(l,short){if(l==="all")return"Tất cả";if(cfg.topics){const t=window.TOPICS[+l.slice(1)];return t?t.e+" "+(short?t.n.split(/ [&,] /)[0]:t.n):l}return l.toUpperCase()}
+/* topic icons: one-line shapes drawn in the text colour */
+const TICON={"👪": "<circle cx=\"8\" cy=\"8\" r=\"3\"/><circle cx=\"16.5\" cy=\"9\" r=\"2.5\"/><path d=\"M3 20c0-3 2.2-5 5-5s5 2 5 5M13.5 20c0-2.5 1.3-4 3-4s3 1.5 3 4\"/>", "🧍": "<path d=\"M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z\"/>", "🍎": "<circle cx=\"12\" cy=\"14\" r=\"6\"/><path d=\"M12 8V4M12 6c1-1.5 2.5-2 4-2\"/>", "🏠": "<path d=\"M4 11l8-7 8 7v9H4z\"/>", "👕": "<path d=\"M9 4 3 7l2 4 3-1v10h8V10l3 1 2-4-6-3c-.6 1.5-1.7 2.2-3 2.2S9.6 5.5 9 4z\"/>", "🏙️": "<path d=\"M3 20h18M5 20v-9h5M10 20V4h6v16M16 20v-7h3v7\"/>", "🚗": "<path d=\"M3 11 21 3l-7 18-3-7z\"/>", "🌳": "<circle cx=\"12\" cy=\"9\" r=\"5.5\"/><path d=\"M12 14.5V21\"/>", "🐾": "<circle cx=\"6.5\" cy=\"11\" r=\"1.8\"/><circle cx=\"10\" cy=\"6.5\" r=\"1.8\"/><circle cx=\"14.5\" cy=\"6.5\" r=\"1.8\"/><circle cx=\"18\" cy=\"11\" r=\"1.8\"/><path d=\"M8 18.5c0-3 1.8-5 4-5s4 2 4 5c0 1.2-1 1.8-2 1.5-.7-.2-1.3-.5-2-.5s-1.3.3-2 .5c-1 .3-2-.3-2-1.5z\"/>", "💼": "<rect x=\"3\" y=\"8\" width=\"18\" height=\"12\"/><path d=\"M9 8V5h6v3M3 13h18\"/>", "🎓": "<path d=\"M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z\"/>", "💰": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><circle cx=\"12\" cy=\"12\" r=\"3.5\"/>", "📈": "<path d=\"M3 20h18M5 15l5-5 4 3 6-7M15 6h5v5\"/>", "💻": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"12\"/><path d=\"M8 20h8M12 16v4\"/>", "⚽": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M4.5 9.5c5 0 10 1.5 15 5\"/>", "🎨": "<path d=\"M9 18V5l10-2v13\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/>", "😊": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01\"/>", "🏛️": "<path d=\"M3 9h18l-9-5zM5.5 9v9M10 9v9M14 9v9M18.5 9v9M3 20h18\"/>", "🔬": "<path d=\"M9 3h6M10 3v6l-5 10h14l-5-10V3\"/>", "🕒": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M12 8v4l3 2\"/>", "🔢": "<rect x=\"4\" y=\"4\" width=\"7\" height=\"7\"/><circle cx=\"16.5\" cy=\"7.5\" r=\"3.5\"/><path d=\"M7.5 13.5 11 20H4zM14 14h6v6h-6z\"/>", "💬": "<path d=\"M4 5h16v11H10l-6 4z\"/>"};
+function ticon(t){const d=t&&TICON[t.e];return d?`<svg class="ti" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`:""}
+function filterLabel(l,short){if(l==="all")return"Tất cả";if(cfg.topics){const t=window.TOPICS[+l.slice(1)];return t?(short?t.n.split(/ [&,] /)[0]:t.n):l}return l.toUpperCase()}
 function fword(){return cfg.fword||"mức"}
 function filteredIds(){const a=[];for(let i=0;i<DATA.length;i++)if(inFilter(i))a.push(i);return a}
 function ck(){return st.level+(st.only3000&&cfg.has3000?"|3":"")}
@@ -141,7 +144,7 @@ function renderLevels(){
   filterKeys().forEach(l=>{
     let n=0;for(const d of DATA)if((l==="all"||fval(d)===l)&&(!st.only3000||!cfg.has3000||d.o3===1))n++;
     const b=document.createElement("button");b.className="chip";b.setAttribute("aria-pressed",st.level===l);
-    b.innerHTML=esc(filterLabel(l,true))+` <span class="n">${n}</span>`;
+    b.innerHTML=(cfg.topics&&l!=="all"?ticon(window.TOPICS[+l.slice(1)]):"")+esc(filterLabel(l,true))+` <span class="n">${n}</span>`;
     b.onclick=()=>{if(!DATA.length)return;st.level=l;store.set("level",l);refilter()};
     c.appendChild(b);
   });
