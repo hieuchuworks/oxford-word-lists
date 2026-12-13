@@ -28,7 +28,7 @@ const app=mkStore("app.");
 let deckKey=null,cfg=null,DATA=[],store=null,known=new Set(),srs={},flags={},st={},seed=0;
 let deck=[],idx=0,flipped=false,query="";
 let mode=["cards","review","quiz"].includes(app.get("mode","cards"))?app.get("mode","cards"):"cards";
-let rv=null,qz=null,loading=false;
+let rv=null,qz=null,loading=false,loadFailed=false,dataKey=null,gen=0,lastRateAt=0,sessionDay=today();
 
 /* ---------- helpers ---------- */
 function today(){const d=new Date();return Math.floor((d.getTime()-d.getTimezoneOffset()*60000)/864e5)}
@@ -51,6 +51,7 @@ function highlight(ex,p){
 function posLine(d){return d.pos?d.pos.split(", ").map(p=>`<i>${esc(p)}</i>${POS_VI[p]?` (${POS_VI[p]})`:""}`).join(" · "):""}
 let toastT;
 function toast(msg){const t=$("toast");t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,2800)}
+function persist(s,k,v){if(s&&s.set(k,v))return true;toast("Bộ nhớ máy đã đầy, không lưu được tiến độ.");return false}
 
 /* ---------- filters ---------- */
 function inFilter(i){const d=DATA[i];return (st.level==="all"||d.lv===st.level)&&(!st.only3000||!cfg.has3000||d.o3===1)}
@@ -71,11 +72,11 @@ function renderLevels(){
     let n=0;for(const d of DATA)if((l==="all"||d.lv===l)&&(!st.only3000||!cfg.has3000||d.o3===1))n++;
     const b=document.createElement("button");b.className="chip";b.setAttribute("aria-pressed",st.level===l);
     b.innerHTML=(l==="all"?"Tất cả":l.toUpperCase())+` <span class="n">${n}</span>`;
-    b.onclick=()=>{st.level=l;store.set("level",l);refilter()};
+    b.onclick=()=>{if(!DATA.length)return;st.level=l;store.set("level",l);refilter()};
     c.appendChild(b);
   });
 }
-function refilter(){idx=0;buildDeck(st.curBy[ck()]??-1);renderLevels();restartMode();render(true)}
+function refilter(){if(!DATA.length)return;gen++;idx=0;buildDeck(st.curBy[ck()]??-1);renderLevels();restartMode();render(true)}
 
 /* ---------- spaced repetition ----------
    record per card: [due day, interval days, ease×100, reps in a row, lapses]
@@ -84,12 +85,12 @@ function plan(rec,r){
   const t=today();let [due,ivl,ease,reps,lapses]=rec||[t,0,250,0,0];
   if(r===1){if(reps>0)lapses++;reps=0;ivl=0;ease=Math.max(130,ease-20);due=t}
   else if(r===2){ivl=reps===0?1:Math.max(ivl+1,Math.round(ivl*1.2));ease=Math.max(130,ease-15);reps++}
-  else{ivl=reps===0?3:Math.max(ivl+1,Math.round(Math.max(ivl,1)*ease/100));ease=Math.min(300,ease+5);reps++}
+  else{const hard=Math.max(ivl+1,Math.round(ivl*1.2));ivl=reps===0?3:Math.max(hard+1,Math.round(Math.max(ivl,1)*ease/100));ease=Math.min(300,ease+5);reps++}
   ivl=Math.min(ivl,365);if(r!==1)due=t+ivl;
   return [due,ivl,ease,reps,lapses];
 }
 function ivlText(n){return n<=0?"hôm nay":n<30?`${n} ngày`:n<365?`${Math.round(n/30)} tháng`:"1 năm"}
-function saveSrs(){if(!store.set("srs",srs))toast("Bộ nhớ máy đã đầy, không lưu được tiến độ.")}
+function saveSrs(){return persist(store,"srs",srs)}
 function srsState(p){
   if(known.has(p))return["known","Đã thuộc"];
   const r=srs[p];if(!r)return["new","Thẻ mới"];
@@ -97,14 +98,15 @@ function srsState(p){
 }
 function newDay(){const nd=store.get("newDay",null),t=today();return nd&&nd.d===t?nd:{d:t,c:0,x:0}}
 function newAllowance(){const nd=newDay();return Math.max(0,app.get("newPerDay",10)+(nd.x||0)-(nd.c||0))}
-function noteNew(){const nd=newDay();nd.c++;store.set("newDay",nd);bump("n")}
+function noteNew(){const nd=newDay();nd.c++;persist(store,"newDay",nd);bump("n")}
 
 /* activity log for streak and chart: {day:[ratings,new cards,quiz answers,quiz correct]} */
 function bump(k,ok){
   const L=app.get("log",{}),t=today(),a=L[t]||[0,0,0,0];
   if(k==="r")a[0]++;else if(k==="n")a[1]++;else if(k==="q"){a[2]++;if(ok)a[3]++}
-  L[t]=a;for(const d in L)if(+d<t-400)delete L[d];
-  app.set("log",L);updateStreak();
+  L[t]=a;let s0=t;while(L[s0-1]&&(L[s0-1][0]+L[s0-1][2])>0)s0--;
+  for(const d in L)if(+d<Math.min(t-400,s0))delete L[d];
+  persist(app,"log",L);updateStreak();
 }
 function streak(){
   const L=app.get("log",{}),t=today(),act=d=>{const a=L[d];return !!a&&(a[0]+a[2])>0};
@@ -126,16 +128,18 @@ function updateBadge(){
   const c=reviewCandidates(),n=c.due.length+c.fresh.length;
   b.textContent=n;b.toggleAttribute("data-zero",n===0);
 }
-function startReview(){const c=reviewCandidates();rv={queue:c.due.concat(c.fresh),done:0}}
+function startReview(){gen++;const c=reviewCandidates();rv={queue:c.due.concat(c.fresh),done:0,day:today()}}
 
 function rate(r){
-  const L=viewList();if(!L.length||sliding)return;
+  const L=viewList();if(!L.length||sliding||loading)return;
+  const now=performance.now();if(now-lastRateAt<450)return;lastRateAt=now;
   const i=L[viewIdx()],p=DATA[i].p,prev=srs[p];
   srs[p]=plan(prev,r);saveSrs();bump("r");if(!prev)noteNew();
   if(mode==="review"){
-    slide(1,()=>{const q=rv.queue;q.shift();rv.done++;if(r===1)q.splice(Math.min(3,q.length),0,i);render(true)});
+    const R0=rv;
+    slide(1,()=>{if(rv!==R0||mode!=="review"){render(true);return}const q=rv.queue;if(q[0]===i){q.shift();rv.done++;if(r===1)q.splice(Math.min(3,q.length),0,i)}render(true)});
   }else{
-    if(deck.length<2){render(false);toast(r===1?"Thẻ này sẽ hiện lại trong bài ôn hôm nay":`Đã hẹn ôn lại sau ${ivlText(srs[p][1])}`);return}
+    if(deck.length<2){render(true);toast(r===1?"Thẻ này sẽ hiện lại trong bài ôn hôm nay":`Đã hẹn ôn lại sau ${ivlText(srs[p][1])}`);return}
     slide(1);
   }
 }
@@ -147,12 +151,15 @@ function curId(){const L=viewList();return L.length?L[viewIdx()]:-1}
 
 function emptyHTML(){
   if(loading)return"<b>Đang tải danh sách…</b>";
+  if(loadFailed)return"<b>Không tải được danh sách.</b><br>Kiểm tra mạng rồi bấm lại vào tab.";
+  const ids=filteredIds();
+  if(!ids.length&&!query)return`<b>Mức này không có ${cfg.unit} nào${st.only3000&&cfg.has3000?" trong Oxford 3000":""}.</b><br>Chọn mức khác${st.only3000&&cfg.has3000?" hoặc tắt “Chỉ Oxford 3000”":""}.`;
   if(mode==="review"){
     const c=reviewCandidates(),t=today();
-    let tomorrow=0;for(const p in srs){const r=srs[p];if(r[0]===t+1&&!known.has(p))tomorrow++}
+    let tomorrow=0;for(const i of ids){const p=DATA[i].p,r=srs[p];if(r&&r[0]===t+1&&!known.has(p))tomorrow++}
     const head=rv&&rv.done?`<h3>Xong bài ôn hôm nay!</h3><p>Bạn vừa ôn ${rv.done} lượt thẻ.</p>`:`<h3>Hôm nay không còn thẻ nào cần ôn.</h3>`;
     const more=c.freshLeft>0?`<button class="btn primary" data-act="more-new">Học thêm 10 thẻ mới</button>`:"";
-    return `<div class="done">${head}<p>Ngày mai có ${tomorrow} thẻ đến hạn${st.level!=="all"?` (tính cả các mức khác)`:""}.</p><div class="acts">${more}<button class="btn" data-act="go-quiz">Kiểm tra nhanh</button><button class="btn" data-act="go-cards">Lướt thẻ</button></div></div>`;
+    return `<div class="done">${head}<p>Ngày mai có ${tomorrow} thẻ đến hạn.</p><div class="acts">${more}<button class="btn" data-act="go-quiz">Kiểm tra nhanh</button><button class="btn" data-act="go-cards">Lướt thẻ</button></div></div>`;
   }
   return query?`<b>Không tìm thấy “${esc(query)}”.</b><br>Thử từ khác hoặc chọn mức “Tất cả”.`:`<b>Bạn đã thuộc hết ${cfg?cfg.unit:"thẻ"} ở mức này.</b><br>Tắt “Ẩn từ đã thuộc” hoặc chọn mức khác để ôn lại.`;
 }
@@ -191,45 +198,64 @@ function render(resetFlip){
   const n=L.length;
   if(mode==="cards"){$("slotPrev").hidden=$("slotNext").hidden=n<2;if(n>1){mini($("miniPrev"),L[(idx-1+n)%n]);mini($("miniNext"),L[(idx+1)%n])}}
   else{$("slotPrev").hidden=true;$("slotNext").hidden=n<2;if(n>1)mini($("miniNext"),L[1])}
+  fitStage();
+}
+let rzT;addEventListener("resize",()=>{clearTimeout(rzT);rzT=setTimeout(()=>{if(mode!=="quiz"&&!$("drag").hidden)fitStage()},150)});
+/* grow the card when a long meaning/example would not fit (small phones); faces overflow at the bottom only */
+function fitStage(){
+  const box=$("stage");box.style.minHeight="";
+  const extra=Math.max(0,...[...document.querySelectorAll("#card .face")].map(f=>f.scrollHeight-f.clientHeight));
+  if(extra>0)box.style.minHeight=(box.clientHeight+extra+2)+"px";
 }
 function go(dir){if(!deck.length)return;idx=(idx+dir+deck.length)%deck.length;render(true)}
 function flip(){flipped=!flipped;$("card").classList.toggle("flipped",flipped)}
 function toggleKnown(){
+  if(sliding||loading)return;
   const id=curId();if(id<0)return;const p=DATA[id].p;
   if(known.has(p))known.delete(p);else known.add(p);
-  store.set("known",[...known]);
-  if(mode==="review"&&known.has(p)){rv.queue.shift();render(true);return}
+  persist(store,"known",[...known]);
+  if(mode==="review"&&known.has(p)){rv.queue.shift();
+    if(!srs[p]){const c=reviewCandidates(),add=c.fresh.find(j=>!rv.queue.includes(j));if(add!==undefined)rv.queue.push(add)}
+    render(true);return}
   if(mode==="cards"&&st.hideKnown&&known.has(p)){const nextId=deck[idx+1];buildDeck(nextId===undefined?-1:nextId);render(true)}else render(false);
 }
 
 /* ---------- modes ---------- */
-function setMode(m){
-  mode=m;app.set("mode",m);stopAll();
+function modeUI(m){
   document.querySelectorAll(".mode").forEach(b=>b.setAttribute("aria-pressed",b.dataset.mode===m));
   $("stage").hidden=m==="quiz";$("quiz").hidden=m!=="quiz";
   $("hideKnown").hidden=m!=="cards";$("searchField").hidden=m!=="cards";
   $("shuffle").hidden=m==="quiz";$("backFirst").hidden=m==="quiz";
+}
+function setMode(m){
+  mode=m;app.set("mode",m);stopAll();gen++;modeUI(m);
   if(m!=="cards"&&query){query="";$("search").value="";buildDeck(st.cur)}
   restartMode();render(true);
 }
 function restartMode(){if(!DATA.length)return;if(mode==="review")startReview();else if(mode==="quiz")startQuiz()}
-document.querySelectorAll(".mode").forEach(b=>b.onclick=()=>{if(b.dataset.mode!==mode&&DATA.length)setMode(b.dataset.mode)});
+document.querySelectorAll(".mode").forEach(b=>b.onclick=()=>{
+  if(!DATA.length||loading)return;
+  if(b.dataset.mode!==mode)setMode(b.dataset.mode);
+  else if(mode==="review"&&(!rv||!rv.queue.length||rv.day!==today())){startReview();render(true)}
+});
 $("emptyText").addEventListener("click",e=>{
   const a=e.target.closest("[data-act]");if(!a)return;
-  if(a.dataset.act==="more-new"){const nd=newDay();nd.x=(nd.x||0)+10;store.set("newDay",nd);startReview();render(true)}
+  if(a.dataset.act==="more-new"){const nd=newDay(),per=app.get("newPerDay",10);nd.x=Math.max(nd.x||0,(nd.c||0)-per)+10;persist(store,"newDay",nd);startReview();render(true)}
   else if(a.dataset.act==="go-quiz")setMode("quiz");else if(a.dataset.act==="go-cards")setMode("cards");
 });
 
 /* ---------- tabs ---------- */
 async function openDeck(key){
-  deckKey=key;cfg=DECKS[key];app.set("deck",key);stopAll();
+  deckKey=key;cfg=DECKS[key];app.set("deck",key);stopAll();gen++;loadFailed=false;
   document.querySelectorAll(".tab").forEach(t=>t.setAttribute("aria-selected",t.dataset.deck===key));
   $("panel").setAttribute("aria-labelledby","tab-"+key);
   if(!cfg.data()){
-    loading=true;DATA=[];deck=[];rv=null;$("levels").innerHTML="";render(true);$("qcard").innerHTML='<p class="note">Đang tải danh sách…</p>';
-    try{await cfg.load()}catch(e){loading=false;if(deckKey!==key)return;$("emptyText").innerHTML="<b>Không tải được danh sách.</b><br>Kiểm tra mạng rồi bấm lại vào tab.";$("qcard").innerHTML='<p class="note">Không tải được danh sách. Kiểm tra mạng rồi bấm lại vào tab.</p>';return}
-    loading=false;if(deckKey!==key)return;
+    loading=true;dataKey=null;DATA=[];deck=[];rv=null;qz=null;store=null;st={level:"all",curBy:{}};known=new Set();srs={};flags={};
+    $("levels").innerHTML="";$("only3000").hidden=true;modeUI(mode);render(true);renderQuizTypes();$("qcard").innerHTML='<p class="note">Đang tải danh sách…</p>';
+    try{await cfg.load()}catch(e){if(deckKey!==key)return;loading=false;loadFailed=true;render(true);$("qcard").innerHTML='<p class="note">Không tải được danh sách. Kiểm tra mạng rồi bấm lại vào tab.</p>';return}
+    if(deckKey!==key)return;
   }
+  loading=false;dataKey=key;
   DATA=cfg.data();store=mkStore(cfg.prefix);
   known=new Set(store.get("known",[]));srs=store.get("srs",{});flags=store.get("flags",{});
   st={level:store.get("level","all"),shuffle:store.get("shuffle",false),hideKnown:store.get("hideKnown",false),backFirst:store.get("backFirst",false),
@@ -241,7 +267,7 @@ async function openDeck(key){
   query="";$("search").value="";idx=0;
   renderLevels();buildDeck(st.curBy[ck()]??(st.cur==null?-1:st.cur));setMode(mode);
 }
-document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{if(t.dataset.deck!==deckKey)openDeck(t.dataset.deck)});
+document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{if(t.dataset.deck!==deckKey||(loadFailed&&!loading))openDeck(t.dataset.deck)});
 
 /* ---------- voices and audio ---------- */
 const FEMALE=/female|woman|samantha|allison|\bava\b|susan|victoria|karen|moira|tessa|fiona|zira|aria|jenny|michelle|\bemma\b|sonia|libby|natasha|clara|joanna|kendra|kimberly|salli|\bivy\b|serena|nicky|kathy|vicki|princess|catherine|hazel|heather|linda|eva|ana\b|google us english|google uk english female|nora|zoe|ellie|kate|lisa/i;
@@ -283,11 +309,11 @@ function speakId(i,btn){
     if(!a){btn.classList.remove("playing");tts(d.p,btn);return}
     player=new Audio("data:audio/mpeg;base64,"+a);
     player.onended=player.onerror=()=>btn.classList.remove("playing");
-    player.play().catch(()=>{btn.classList.remove("playing");tts(d.p,btn)});
+    player.play().catch(err=>{btn.classList.remove("playing");if(token===speakToken&&!(err&&err.name==="AbortError"))tts(d.p,btn)});
   }).catch(()=>{btn.classList.remove("playing");if(token===speakToken)tts(d.p,btn)});
 }
 function speakCurrent(){
-  if(mode==="quiz"){if(qz&&qz.items[qz.i])speakId(qz.items[qz.i].id,document.querySelector("#qcard .speak"));return}
+  if(mode==="quiz"){const it=qz&&qz.items[qz.i];if(it&&!(qz.phase==="q"&&it.kind==="word"))speakId(it.id,document.querySelector("#qcard .speak"));return}
   speakId(curId(),$("speak"));
 }
 $("speak").onclick=e=>{e.stopPropagation();speakCurrent()};
@@ -296,12 +322,12 @@ $("speakEx").onclick=e=>{e.stopPropagation();stopAll();const id=curId();if(id>=0
 $("rate").addEventListener("click",e=>{const b=e.target.closest("[data-r]");if(!b)return;e.stopPropagation();rate(+b.dataset.r)});
 
 /* ---------- tools ---------- */
-function toggleBtn(id,key,after){$(id).onclick=()=>{st[key]=!st[key];store.set(key,st[key]);$(id).setAttribute("aria-pressed",st[key]);after()}}
-toggleBtn("shuffle","shuffle",()=>{if(st.shuffle){seed=Math.floor(Math.random()*1e9);store.set("seed",seed)}idx=0;buildDeck(-1);if(mode==="review")startReview();render(true)});
+function toggleBtn(id,key,after){$(id).onclick=()=>{if(!DATA.length||loading||sliding)return;st[key]=!st[key];store.set(key,st[key]);$(id).setAttribute("aria-pressed",st[key]);after()}}
+toggleBtn("shuffle","shuffle",()=>{gen++;if(st.shuffle){seed=Math.floor(Math.random()*1e9);store.set("seed",seed)}idx=0;buildDeck(-1);if(mode==="review")startReview();render(true)});
 toggleBtn("hideKnown","hideKnown",()=>{buildDeck(deck[idx]);render(true)});
 toggleBtn("backFirst","backFirst",()=>render(true));
 toggleBtn("only3000","only3000",()=>refilter());
-let qt;$("search").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{query=e.target.value.trim();idx=0;buildDeck(query?-1:st.cur);render(true)},150)});
+let qt;$("search").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{if(!DATA.length)return;gen++;query=e.target.value.trim();idx=0;buildDeck(query?-1:st.cur);render(true)},150)});
 
 /* ---------- keyboard ---------- */
 document.addEventListener("keydown",e=>{
@@ -328,7 +354,7 @@ function slide(dir,apply){
   const L=viewList();if(sliding||!L.length)return;
   const cur=$("slotCur");
   if(reduce||L.length<2){cur.style.transform="";apply();return}
-  sliding=true;drag.classList.remove("dragging");
+  sliding=true;drag.classList.remove("dragging");const g=gen;
   const inc=$(dir>0?"slotNext":"slotPrev"),far=$(dir>0?"slotPrev":"slotNext");
   cur.style.transform="";cur.classList.add(dir>0?"out-l":"out-r");inc.classList.add("active");far.classList.add("gone");
   setTimeout(()=>{
@@ -336,7 +362,7 @@ function slide(dir,apply){
     setTimeout(()=>{
       drag.classList.add("instant");
       cur.classList.remove("to-prev","to-next");inc.classList.remove("active","front");far.classList.remove("gone");
-      try{apply()}finally{
+      try{if(g===gen)apply();else render(true)}finally{
         const nf=$(dir>0?"slotNext":"slotPrev");nf.classList.add("gone");void drag.offsetWidth;
         drag.classList.remove("instant");void drag.offsetWidth;nf.classList.remove("gone");sliding=false;
       }
@@ -363,10 +389,9 @@ drag.addEventListener("dragstart",e=>e.preventDefault());
 
 /* ---------- quiz ---------- */
 function quizPool(){
-  let ids=filteredIds();const un=ids.filter(i=>!known.has(DATA[i].p));
-  if(un.length>=4)ids=un;if(ids.length<4)ids=DATA.map((_,i)=>i);return ids;
+  const ids=filteredIds(),un=ids.filter(i=>!known.has(DATA[i].p));return un.length>=4?un:ids;
 }
-function wordCount(p){return normAns(p).split(" ").filter(Boolean).length}
+function wordCount(p){return normAns(p,true).split(" ").filter(Boolean).length}
 function startQuiz(retryIds){
   const type=app.get("qtype","mix"),pool=quizPool();let pick;
   if(retryIds&&retryIds.length)pick=shuffled(retryIds);
@@ -380,15 +405,16 @@ function startQuiz(retryIds){
   const items=pick.slice(0,10).map(id=>{let kind=type;
     if(type==="mix"){const ok=kinds.filter(k=>k!=="spell"||wordCount(DATA[id].p)<=3);kind=ok[Math.floor(Math.random()*ok.length)]}
     return{id,kind}});
-  qz={items,i:0,ans:[],phase:items.length?"q":"done",pool,opts:null,given:null};
+  gen++;qz={items,i:0,ans:[],phase:items.length?"q":"done",pool,opts:null,given:null,unknown:0};
   prepQuestion();renderQuiz();
 }
 function prepQuestion(){
   if(!qz||qz.phase!=="q")return;const it=qz.items[qz.i];qz.given=null;
   if(it.kind==="spell"){qz.opts=null;return}
   const d=DATA[it.id],src=qz.pool.length>=8?qz.pool:DATA.map((_,i)=>i);
-  const seenP=new Set([fold(d.p)]),seenV=new Set([fold(d.vi)]),out=[it.id];
-  const tryAdd=j=>{const e=DATA[j];if(!e||seenP.has(fold(e.p))||seenV.has(fold(e.vi)))return;seenP.add(fold(e.p));seenV.add(fold(e.vi));out.push(j)};
+  const vk=x=>fold(x).replace(/[^a-z0-9]+/g," ").trim();
+  const seenP=new Set([vk(d.p)]),seenV=new Set([vk(d.vi)]),out=[it.id];
+  const tryAdd=j=>{const e=DATA[j];if(!e||seenP.has(vk(e.p))||seenV.has(vk(e.vi)))return;seenP.add(vk(e.p));seenV.add(vk(e.vi));out.push(j)};
   for(let n=0;n<300&&out.length<4;n++)tryAdd(src[Math.floor(Math.random()*src.length)]);
   for(let j=0;j<DATA.length&&out.length<4;j++)tryAdd(j);
   qz.opts=shuffled(out);
@@ -403,7 +429,7 @@ function renderQuiz(){
   if(!qz){c.innerHTML="";return}
   if(qz.phase==="done"){
     const n=qz.ans.length,ok=qz.ans.filter(a=>a.ok).length,wrong=qz.ans.filter(a=>!a.ok);
-    const msg=!n?"Không có thẻ nào để kiểm tra ở mức này.":ok===n?"Tuyệt vời, đúng hết!":ok>=n*.7?"Làm tốt lắm!":"Các từ sai đã được đưa vào bài ôn hôm nay.";
+    const msg=!n?"Không có thẻ nào để kiểm tra ở mức này.":ok===n?"Tuyệt vời, đúng hết!":(ok>=n*.7?"Làm tốt lắm! ":"")+"Các từ sai đã được đưa vào bài ôn hôm nay.";
     c.innerHTML=`<div class="qhead"><span>Kết quả</span><span>${esc(cfg.name)}</span></div>
       <div class="qresult"><div class="score">${ok}<small>/${n}</small></div><p>${msg}</p>
       ${wrong.length?`<ul class="qwrong">${wrong.map(a=>`<li><b>${esc(DATA[a.id].p)}</b><span>${esc(DATA[a.id].vi)}</span></li>`).join("")}</ul>`:""}</div>
@@ -436,34 +462,52 @@ function renderQuiz(){
   if(fb){const nb=$("qNext");if(nb)nb.focus({preventScroll:true})}
   else if(it.kind==="spell"){const inp=$("qInput");if(inp&&matchMedia("(pointer:fine)").matches)inp.focus({preventScroll:true})}
 }
-function normAns(s){
-  return String(s||"").toLowerCase().replace(/[’‘`]/g,"'").replace(/\bsomething\b/g,"sth").replace(/\b(somebody|someone)\b/g,"sb")
-    .replace(/…|\.\.\./g," ").replace(/[^a-z0-9' ]+/g," ").replace(/(^| )(sth|sb|sb's|sth's|one's)(?= |$)/g," ").replace(/\s+/g," ").trim();
+/* answer normalisation for Chính tả. ph = the target uses sb/sth placeholders, which the learner may type out or leave out */
+const PHW="sb|sth|sb's|sth's|one's|somebody|someone|something|somebody's|someone's|something's|yourself|oneself";
+function hasPh(p){return /(^|[^a-z])(sb|sth|sb's|sth's|one's)([^a-z]|$)/i.test(p)}
+function normAns(s,ph){
+  s=String(s||"").toLowerCase().replace(/[’‘`]/g,"'").replace(/…|\.\.\./g," ");
+  if(ph){
+    s=s.replace(new RegExp("\\b("+PHW+")(\\/("+PHW+"))+\\b","g")," ")
+       .replace(/\bsomething('s)?\b/g,"sth$1").replace(/\b(somebody|someone)('s)?\b/g,"sb$2");
+  }
+  s=s.replace(/[^a-z0-9' ]+/g," ");
+  if(ph)s=s.replace(/(^| )(sth|sb|sb's|sth's|one's|yourself|oneself)(?= |$)/g," ").replace(/(^| )(sth|sb|sb's|sth's|one's|yourself|oneself)(?= |$)/g," ");
+  return s.replace(/\s+/g," ").trim();
+}
+function spellOk(answer,target){
+  const ph=hasPh(target),a=normAns(answer,ph);if(!a)return false;
+  const ts=[target,target.replace(/\([^)]*\)/g," "),target.replace(/[()]/g,"")].map(t=>normAns(t,ph));
+  const j=x=>x.replace(/[' ]/g,"");
+  return ts.some(t=>t&&(a===t||j(a)===j(t)));
 }
 function answer(choice){
-  if(!qz||qz.phase!=="q")return;const it=qz.items[qz.i],d=DATA[it.id];
-  const ok=it.kind==="spell"?(normAns(choice)!==""&&normAns(choice)===normAns(d.p)):choice===it.id;
+  if(!qz||qz.phase!=="q"||loading||!DATA.length)return;const it=qz.items[qz.i],d=DATA[it.id];
+  const ok=it.kind==="spell"?spellOk(choice,d.p):choice===it.id;
   qz.given=choice;qz.ans.push({id:it.id,kind:it.kind,ok});qz.phase="fb";bump("q",ok);
-  if(!ok){srs[d.p]=plan(srs[d.p],1);saveSrs();updateBadge()}
+  if(!ok){
+    if(known.has(d.p)){known.delete(d.p);persist(store,"known",[...known]);if(!qz.unknown++)toast("Thẻ đã thuộc nhưng trả lời sai được đưa lại vào danh sách cần ôn.")}
+    srs[d.p]=plan(srs[d.p],1);saveSrs();updateBadge();
+  }
   if(ok&&it.kind!=="listen"&&it.kind!=="spell")speakId(it.id,null);
   renderQuiz();
 }
-function nextQuestion(){if(!qz)return;stopAll();qz.i++;if(qz.i>=qz.items.length){qz.phase="done"}else{qz.phase="q";prepQuestion()}renderQuiz()}
+function nextQuestion(){if(!qz||loading)return;stopAll();qz.i++;if(qz.i>=qz.items.length){qz.phase="done"}else{qz.phase="q";prepQuestion()}renderQuiz()}
 $("qtypes").addEventListener("click",e=>{const b=e.target.closest("[data-qt]");if(!b)return;app.set("qtype",b.dataset.qt);stopAll();startQuiz()});
 $("qcard").addEventListener("click",e=>{
   const o=e.target.closest("[data-o]");if(o){answer(+o.dataset.o);return}
   const b=e.target.closest("[data-q]");if(!b)return;const a=b.dataset.q;
   if(a==="say"&&qz&&qz.items[qz.i])speakId(qz.items[qz.i].id,b);
-  else if(a==="check")answer($("qInput").value);
+  else if(a==="check"){const v=$("qInput").value;if(!v.trim()){$("qInput").focus();toast("Gõ từ bạn nghe được, hoặc bấm Không biết.");return}answer(v)}
   else if(a==="skip")answer("");
   else if(a==="next")nextQuestion();
   else if(a==="new")startQuiz();
   else if(a==="retry")startQuiz(qz.ans.filter(x=>!x.ok).map(x=>x.id));
   else if(a==="review")setMode("review");
 });
-$("qcard").addEventListener("keydown",e=>{if(e.target.id==="qInput"&&e.key==="Enter"){e.preventDefault();answer(e.target.value)}});
+$("qcard").addEventListener("keydown",e=>{if(e.target.id==="qInput"&&e.key==="Enter"){e.preventDefault();if(e.target.value.trim())answer(e.target.value)}});
 function quizKey(e){
-  if(!qz)return;const k=e.key.toLowerCase();
+  if(!qz||loading)return;const k=e.key.toLowerCase();
   if(qz.phase==="q"&&qz.opts&&/^[1-4]$/.test(e.key)){const o=qz.opts[+e.key-1];if(o!==undefined)answer(o)}
   else if(e.key==="Enter"&&qz.phase==="fb"){if(e.target.tagName!=="BUTTON"){e.preventDefault();nextQuestion()}}
   else if(k==="p")speakCurrent();
@@ -493,7 +537,7 @@ $("list").addEventListener("click",e=>{const r=e.target.closest(".row");if(!r)re
 /* ---------- report a wrong card ---------- */
 let reportFor=null;
 function openReport(){
-  const id=curId();if(id<0)return;const p=DATA[id].p,f=flags[p]||{t:[],n:""};
+  if(sliding||loading)return;const id=curId();if(id<0)return;const p=DATA[id].p,f=flags[p]||{t:[],n:""};
   reportFor=p;$("reportWord").textContent=`${cfg.name} · ${p}`;
   document.querySelectorAll("#reportChecks input").forEach(i=>i.checked=f.t.includes(i.value));
   $("reportNote").value=f.n||"";$("reportDel").hidden=!flags[p];$("reportDlg").hidden=false;lockScroll(true);
@@ -501,15 +545,19 @@ function openReport(){
 function closeReport(){$("reportDlg").hidden=true;reportFor=null;lockScroll(!$("statsSheet").hidden||!$("sheet").hidden)}
 ["fFlag","bFlag"].forEach(id=>$(id).onclick=e=>{e.stopPropagation();openReport()});
 $("reportCancel").onclick=closeReport;
-$("reportDlg").addEventListener("click",e=>{if(e.target===$("reportDlg"))closeReport()});
+let downOnBackdrop=false;
+$("reportDlg").addEventListener("pointerdown",e=>{downOnBackdrop=e.target===$("reportDlg")});
+$("reportDlg").addEventListener("click",e=>{if(e.target===$("reportDlg")&&downOnBackdrop)closeReport()});
 $("reportSave").onclick=()=>{
   if(!reportFor)return;const t=[...document.querySelectorAll("#reportChecks input:checked")].map(i=>i.value),n=$("reportNote").value.trim();
   if(!t.length&&!n){toast("Chọn ít nhất một mục sai hoặc viết ghi chú.");return}
-  flags[reportFor]={t,n,d:today()};store.set("flags",flags);closeReport();render(false);toast("Đã lưu báo cáo. Xem danh sách trong mục Tiến độ.");
+  const prev=flags[reportFor];flags[reportFor]={t,n,d:today()};
+  if(!persist(store,"flags",flags)){if(prev)flags[reportFor]=prev;else delete flags[reportFor];return}
+  closeReport();render(false);toast("Đã lưu báo cáo. Xem danh sách trong mục Tiến độ.");
 };
-$("reportDel").onclick=()=>{if(!reportFor)return;delete flags[reportFor];store.set("flags",flags);closeReport();render(false);toast("Đã bỏ báo cáo")};
+$("reportDel").onclick=()=>{if(!reportFor)return;delete flags[reportFor];persist(store,"flags",flags);closeReport();render(false);toast("Đã bỏ báo cáo")};
 function allReports(){
-  const out=[];for(const k in DECKS){const f=k===deckKey?flags:mkStore(DECKS[k].prefix).get("flags",{});
+  const out=[];for(const k in DECKS){const f=k===dataKey?flags:mkStore(DECKS[k].prefix).get("flags",{});
     for(const p in f)out.push({k,p,...f[p]})}
   return out.sort((a,b)=>(b.d||0)-(a.d||0));
 }
@@ -520,14 +568,15 @@ function reportText(){
 
 /* ---------- progress sheet: streak, chart, totals, settings, backup, reports ---------- */
 function deckTotals(k){
-  const s=k===deckKey?store:mkStore(DECKS[k].prefix),kn=k===deckKey?known:new Set(s.get("known",[])),rs=k===deckKey?srs:s.get("srs",{});
+  const mine=k===dataKey,s=mine?store:mkStore(DECKS[k].prefix),kn=mine?known:new Set(s.get("known",[])),rs=mine?srs:s.get("srs",{});
   const total=(DECKS[k].data()||[]).length||DECKS[k].total,t=today();
   let learning=0,due=0,tom=0;for(const p in rs){if(kn.has(p))continue;learning++;if(rs[p][0]<=t)due++;else if(rs[p][0]===t+1)tom++}
   return{total,known:kn.size,learning,fresh:Math.max(0,total-kn.size-learning),due,tom};
 }
 function drawStats(){
   const t=today(),L=app.get("log",{}),a=L[t]||[0,0,0,0],s=streak(),per=app.get("newPerDay",10);
-  const days=[...Array(14)].map((_,n)=>t-13+n),vals=days.map(d=>{const x=L[d];return x?x[0]+x[2]:0}),max=Math.max(1,...vals);
+  restoreArm=clearArm=0;
+  const days=[...Array(14)].map((_,n)=>t-13+n),vals=days.map(d=>{const x=L[d];return x?x[0]+x[2]:0}),top=Math.max(0,...vals),max=Math.max(1,top);
   const bars=days.map((d,n)=>`<button class="col${d===t?" today":""}" data-n="${n}" aria-label="${dayLong(d)}: ${vals[n]} lượt ôn và kiểm tra"><div class="cbar" style="height:${vals[n]?Math.max(3,vals[n]/max*100):0}%"></div></button>`).join("");
   const xl=days.map((d,n)=>`<span>${n===0||n===7?dayShort(d):d===t?"Hôm nay":""}</span>`).join("");
   const tots=Object.keys(DECKS).map(k=>[k,deckTotals(k)]);
@@ -545,7 +594,7 @@ function drawStats(){
     ${s===0?'<p class="note">Ôn hoặc kiểm tra ít nhất một thẻ mỗi ngày để giữ chuỗi ngày học.</p>':""}
   </section>
   <section class="sec"><h3>Số lượt ôn và kiểm tra, 14 ngày gần đây</h3>
-    <div class="chartwrap" id="chartwrap"><div class="chart-max">Cao nhất: ${max} lượt/ngày</div><div class="chart" id="chart">${bars}</div><div class="chart-x">${xl}</div></div>
+    <div class="chartwrap" id="chartwrap"><div class="chart-max">${top?`Cao nhất: ${top} lượt/ngày`:"Chưa có lượt nào trong 14 ngày qua"}</div><div class="chart" id="chart">${bars}</div><div class="chart-x">${xl}</div></div>
   </section>
   <section class="sec"><h3>Từng bộ thẻ</h3>
     <div class="tblwrap"><table class="dtable"><thead><tr><th>Bộ</th><th>Mới</th><th>Đang học</th><th>Đã thuộc</th><th>Cần ôn</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -574,7 +623,7 @@ function drawStats(){
   const chart=$("chart"),wrap=$("chartwrap");
   const showTip=col=>{let tip=wrap.querySelector(".tip");if(!tip){tip=document.createElement("div");tip.className="tip";wrap.appendChild(tip)}
     const n=+col.dataset.n,d=days[n],x=L[d]||[0,0,0,0];tip.textContent=`${dayLong(d)}: ${x[0]} lượt ôn · ${x[2]} câu kiểm tra`;
-    tip.style.left=Math.min(Math.max(col.offsetLeft+col.offsetWidth/2,70),wrap.clientWidth-70)+"px";tip.style.bottom=`calc(100% - ${chart.offsetTop}px + 6px)`};
+    const h=tip.offsetWidth/2;tip.style.left=Math.min(Math.max(col.offsetLeft+col.offsetWidth/2,h),wrap.clientWidth-h)+"px";tip.style.bottom=`calc(100% - ${chart.offsetTop}px + 6px)`};
   chart.querySelectorAll(".col").forEach(col=>{col.onmouseenter=col.onfocus=col.onclick=()=>showTip(col)});
   chart.onmouseleave=()=>{const tip=wrap.querySelector(".tip");if(tip)tip.remove()};
 }
@@ -595,8 +644,8 @@ function copyText(text,ta,okMsg){
 let restoreArm=0,clearArm=0;
 $("statsBody").addEventListener("click",e=>{
   const b=e.target.closest("[data-act]");if(!b)return;const a=b.dataset.act;
-  if(a==="npd-"||a==="npd+"){const v=Math.max(0,Math.min(50,app.get("newPerDay",10)+(a==="npd+"?5:-5)));app.set("newPerDay",v);$("npd").textContent=v;
-    if(mode==="review")startReview();render(true)}
+  if(a==="npd-"||a==="npd+"){const v=Math.max(0,Math.min(50,app.get("newPerDay",10)+(a==="npd+"?5:-5)));persist(app,"newPerDay",v);$("npd").textContent=v;
+    if(DATA.length&&!loading){if(mode==="review")startReview();render(true)}}
   else if(a==="copy-backup")copyText(backupCode(),$("backupOut"),"Đã sao chép mã sao lưu. Hãy dán vào Ghi chú hoặc tin nhắn để cất giữ.");
   else if(a==="file-backup"){const code=backupCode(),d=dayDate(today());
     try{const url=URL.createObjectURL(new Blob([code],{type:"application/json"}));const l=document.createElement("a");l.href=url;
@@ -608,14 +657,18 @@ $("statsBody").addEventListener("click",e=>{
     let o;try{o=JSON.parse(text)}catch(err){toast("Mã sao lưu không đọc được. Hãy dán lại toàn bộ đoạn mã.");return}
     if(!o||o.app!=="hoc-tieng-anh"||!o.data||typeof o.data!=="object"){toast("Đây không phải mã sao lưu của app Học Tiếng Anh.");return}
     if(Date.now()-restoreArm>6000){restoreArm=Date.now();b.textContent="Bấm lần nữa để thay toàn bộ tiến độ";setTimeout(()=>{if(b.isConnected)b.textContent="Khôi phục"},6000);return}
-    try{const ks=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^(opl|ox5|app)\./.test(k))ks.push(k)}
-      ks.forEach(k=>localStorage.removeItem(k));
-      for(const k in o.data)if(/^(opl|ox5|app)\./.test(k)&&typeof o.data[k]==="string")localStorage.setItem(k,o.data[k]);
-    }catch(err){toast("Không ghi được dữ liệu vào máy.");return}
+    const snap={},mine=k=>/^(opl|ox5|app)\./.test(k);
+    try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(mine(k))snap[k]=localStorage.getItem(k)}}catch(err){toast("Không đọc được dữ liệu trên máy.");return}
+    try{Object.keys(snap).forEach(k=>localStorage.removeItem(k));
+      for(const k in o.data)if(mine(k)&&typeof o.data[k]==="string")localStorage.setItem(k,o.data[k]);
+    }catch(err){
+      try{const now=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(mine(k))now.push(k)}now.forEach(k=>localStorage.removeItem(k))}catch(_){}
+      for(const k in snap)try{localStorage.setItem(k,snap[k])}catch(_){}
+      toast("Máy không đủ chỗ để khôi phục. Tiến độ cũ vẫn được giữ nguyên.");return}
     toast("Đã khôi phục tiến độ.");setTimeout(()=>location.reload(),600);
   }
   else if(a==="copy-reports")copyText(reportText(),$("reportOut"),"Đã sao chép danh sách thẻ sai.");
-  else if(a==="del-report"){const k=b.dataset.k,p=b.dataset.p;if(k===deckKey){delete flags[p];store.set("flags",flags)}else{const s=mkStore(DECKS[k].prefix),f=s.get("flags",{});delete f[p];s.set("flags",f)}drawStats();render(false)}
+  else if(a==="del-report"){const k=b.dataset.k,p=b.dataset.p;if(k===dataKey){delete flags[p];persist(store,"flags",flags)}else{const s=mkStore(DECKS[k].prefix),f=s.get("flags",{});delete f[p];s.set("flags",f)}drawStats();render(false)}
   else if(a==="clear-reports"){
     if(Date.now()-clearArm>6000){clearArm=Date.now();b.textContent="Bấm lần nữa để xóa hết";setTimeout(()=>{if(b.isConnected)b.textContent="Xóa hết"},6000);return}
     for(const k in DECKS)mkStore(DECKS[k].prefix).set("flags",{});flags={};drawStats();render(false);toast("Đã xóa danh sách báo cáo");
@@ -625,5 +678,11 @@ $("statsBody").addEventListener("click",e=>{
 /* ---------- start ---------- */
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 fillVoices();updateStreak();
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&DATA.length){updateStreak();updateBadge()}});
+function dayCheck(){
+  if(!DATA.length||loading)return;updateStreak();
+  if(today()!==sessionDay){sessionDay=today();if(mode==="review")startReview();if(mode!=="quiz")render(false)}
+  updateBadge();renderProgress();
+}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")dayCheck()});
+setInterval(()=>{if(document.visibilityState==="visible"&&today()!==sessionDay)dayCheck()},60000);
 openDeck(DECKS[app.get("deck","phr")]?app.get("deck","phr"):"phr");
