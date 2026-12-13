@@ -28,9 +28,13 @@ const VIEWS={
     ready:()=>!!(window.WORDS&&window.TOPICS),load:()=>Promise.all([DECKS.w5.load(),loadScript("topics.js")]),
     build(){if(this.cache)return this.cache;const m=srcIndex("w5"),out=[];
       window.TOPICS.forEach((t,n)=>t.w.forEach(p=>{const si=m.get(p);if(si!==undefined)out.push(viewItem("w5",si,{tk:"t"+n}))}));return this.cache=out}},
-  mine:{name:"Danh sách của tôi",short:"Của tôi",unit:"thẻ",prefix:"my.",view:true,mine:true,sources:["phr","w5"],audio:viewAudio,
+  mine:{name:"Danh sách của tôi",short:"Của tôi",unit:"thẻ",prefix:"my.",fword:"danh sách",view:true,mine:true,sources:["phr","w5"],audio:viewAudio,
     ready:()=>!!(window.PHRASES&&window.WORDS),load:()=>Promise.all([DECKS.phr.load(),DECKS.w5.load()]),
-    build(){const out=[];for(const [k,p] of myList()){if(!DECKS[k]||!DECKS[k].data())continue;const si=srcIndex(k).get(p);if(si!==undefined)out.push(viewItem(k,si))}return out}}
+    build(){const out=[],at=new Map();
+      for(const l of getLists())for(const [k,p] of l.items){if(!DECKS[k].data())continue;const key=k+"\u0001"+p;
+        if(at.has(key)){out[at.get(key)].ls.push(l.id);continue}
+        const si=srcIndex(k).get(p);if(si!==undefined){at.set(key,out.length);out.push(viewItem(k,si,{ls:[l.id]}))}}
+      return out}}
 };
 const TABS=Object.assign({},DECKS,VIEWS);
 
@@ -40,9 +44,11 @@ function mkStore(prefix){return{
   set(k,v){try{localStorage.setItem(prefix+k,JSON.stringify(v));return true}catch(e){return false}}}}
 const app=mkStore("app.");
 
-/* personal list: [[source deck, headword], …] in the order they were added */
-function myList(){const a=app.get("my",[]);return Array.isArray(a)?a.filter(x=>Array.isArray(x)&&DECKS[x[0]]&&typeof x[1]==="string"):[]}
-let mySet=null;function isMine(k,p){if(!mySet)mySet=new Set(myList().map(x=>x[0]+"\u0001"+x[1]));return mySet.has(k+"\u0001"+p)}
+/* personal lists: [{id, name, items:[[source deck, headword], …]}]; the first version had one list in app.my */
+function getLists(){let L=app.get("lists",null);
+  if(!Array.isArray(L)){const old=app.get("my",[]);L=[{id:"l1",name:"Yêu thích",items:Array.isArray(old)?old:[]}];app.set("lists",L)}
+  return L.filter(l=>l&&typeof l.id==="string"&&Array.isArray(l.items)).map(l=>({id:l.id,name:String(l.name||"Danh sách"),items:l.items.filter(x=>Array.isArray(x)&&DECKS[x[0]]&&typeof x[1]==="string")}))}
+let mySet=null;function isMine(k,p){if(!mySet)mySet=new Set(getLists().flatMap(l=>l.items.map(x=>x[0]+"\u0001"+x[1])));return mySet.has(k+"\u0001"+p)}
 function srcOf(d){return d.src||deckKey}
 let deckKey=null,cfg=null,PS=[],DATA=[],store=null,known=new Set(),srs={},flags={},st={},seed=0;
 let deck=[],idx=0,flipped=false,query="";
@@ -103,13 +109,13 @@ let toastT;
 function toast(msg,act){const t=$("toast");t.textContent="";t.removeAttribute("style");t.onclick=null;t.classList.remove("bar");
   const m=document.createElement("span");m.className="toast-msg";m.textContent=msg;t.appendChild(m);
   if(act){const b=document.createElement("button");b.className="toast-act";b.textContent=act.label;b.onclick=e=>{e.stopPropagation();clearTimeout(toastT);t.hidden=true;act.fn()};t.appendChild(b)}
-  t.classList.toggle("top",!!act||!$("reportDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden);
+  t.classList.toggle("top",!!act||!$("reportDlg").hidden||!$("listDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden);
   t.hidden=false;placeToast();clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,act?5000:2800)}
 /* an undo toast is a bar over the deck tabs, left of the streak and list buttons; it stops at the top edge while the top bar
    scrolls away, and becomes the plain centred toast once the top bar is off screen */
 function placeToast(){const t=$("toast");if(t.hidden||!t.querySelector(".toast-act"))return;
   const tb=document.querySelector(".topbar").getBoundingClientRect(),sb=$("statBtn").getBoundingClientRect(),w=sb.left-8-tb.left;
-  const bar=$("reportDlg").hidden&&$("statsSheet").hidden&&$("sheet").hidden&&sb.height>0&&sb.bottom>0&&w>150;
+  const bar=$("reportDlg").hidden&&$("listDlg").hidden&&$("statsSheet").hidden&&$("sheet").hidden&&sb.height>0&&sb.bottom>0&&w>150;
   /* over the tabs a tap on the bar closes it; once the page is scrolled taps pass through to the content below */
   t.classList.toggle("bar",bar);t.classList.toggle("pass",bar&&sb.top<0);
   if(bar){Object.assign(t.style,{left:tb.left+"px",top:`max(${sb.top}px, env(safe-area-inset-top, 0px))`,width:w+"px",minHeight:sb.height+"px"});t.onclick=()=>{clearTimeout(toastT);t.hidden=true}}
@@ -120,13 +126,13 @@ function cap(s){return s.charAt(0).toUpperCase()+s.slice(1)}
 function persist(s,k,v){if(s&&s.set(k,v))return true;toast("Bộ nhớ máy đã đầy, không lưu được tiến độ.");return false}
 
 /* ---------- filters ---------- */
-function fval(d){return cfg.topics?d.tk:d.lv}
-function inFilter(i){const d=DATA[i];return (st.level==="all"||fval(d)===st.level)&&(!st.only3000||!cfg.has3000||d.o3===1)}
-function filterKeys(){return cfg.topics?["all",...window.TOPICS.map((_,n)=>"t"+n)]:LEVELS}
+function fhas(d,l){return l==="all"||(cfg.mine?d.ls.includes(l):(cfg.topics?d.tk:d.lv)===l)}
+function inFilter(i){const d=DATA[i];return fhas(d,st.level)&&(!st.only3000||!cfg.has3000||d.o3===1)}
+function filterKeys(){return cfg.topics?["all",...window.TOPICS.map((_,n)=>"t"+n)]:cfg.mine?["all",...getLists().map(l=>l.id)]:LEVELS}
 /* topic icons: one-line shapes drawn in the text colour */
 const TICON={"👪": "<circle cx=\"8\" cy=\"8\" r=\"3\"/><circle cx=\"16.5\" cy=\"9\" r=\"2.5\"/><path d=\"M3 20c0-3 2.2-5 5-5s5 2 5 5M13.5 20c0-2.5 1.3-4 3-4s3 1.5 3 4\"/>", "🧍": "<path d=\"M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z\"/>", "🍎": "<circle cx=\"12\" cy=\"14\" r=\"6\"/><path d=\"M12 8V4M12 6c1-1.5 2.5-2 4-2\"/>", "🏠": "<path d=\"M4 11l8-7 8 7v9H4z\"/>", "👕": "<path d=\"M9 4 3 7l2 4 3-1v10h8V10l3 1 2-4-6-3c-.6 1.5-1.7 2.2-3 2.2S9.6 5.5 9 4z\"/>", "🏙️": "<path d=\"M3 20h18M5 20v-9h5M10 20V4h6v16M16 20v-7h3v7\"/>", "🚗": "<path d=\"M3 11 21 3l-7 18-3-7z\"/>", "🌳": "<circle cx=\"12\" cy=\"9\" r=\"5.5\"/><path d=\"M12 14.5V21\"/>", "🐾": "<circle cx=\"6.5\" cy=\"11\" r=\"1.8\"/><circle cx=\"10\" cy=\"6.5\" r=\"1.8\"/><circle cx=\"14.5\" cy=\"6.5\" r=\"1.8\"/><circle cx=\"18\" cy=\"11\" r=\"1.8\"/><path d=\"M8 18.5c0-3 1.8-5 4-5s4 2 4 5c0 1.2-1 1.8-2 1.5-.7-.2-1.3-.5-2-.5s-1.3.3-2 .5c-1 .3-2-.3-2-1.5z\"/>", "💼": "<rect x=\"3\" y=\"8\" width=\"18\" height=\"12\"/><path d=\"M9 8V5h6v3M3 13h18\"/>", "🎓": "<path d=\"M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z\"/>", "💰": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><circle cx=\"12\" cy=\"12\" r=\"3.5\"/>", "📈": "<path d=\"M3 20h18M5 15l5-5 4 3 6-7M15 6h5v5\"/>", "💻": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"12\"/><path d=\"M8 20h8M12 16v4\"/>", "⚽": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M4.5 9.5c5 0 10 1.5 15 5\"/>", "🎨": "<path d=\"M9 18V5l10-2v13\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/>", "😊": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01\"/>", "🏛️": "<path d=\"M3 9h18l-9-5zM5.5 9v9M10 9v9M14 9v9M18.5 9v9M3 20h18\"/>", "🔬": "<path d=\"M9 3h6M10 3v6l-5 10h14l-5-10V3\"/>", "🕒": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M12 8v4l3 2\"/>", "🔢": "<rect x=\"4\" y=\"4\" width=\"7\" height=\"7\"/><circle cx=\"16.5\" cy=\"7.5\" r=\"3.5\"/><path d=\"M7.5 13.5 11 20H4zM14 14h6v6h-6z\"/>", "💬": "<path d=\"M4 5h16v11H10l-6 4z\"/>", "🏃": "<path d=\"M4 12h15M13 6l6 6-6 6\"/>", "📏": "<path d=\"M3 12V4h8l10 10-8 8z\"/><circle cx=\"7.5\" cy=\"8.5\" r=\"1\"/>", "💡": "<path d=\"M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5V16h8v-2.5A6 6 0 0 0 12 3z\"/>", "🔗": "<path d=\"M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1\"/>"};
 function ticon(t){const d=t&&TICON[t.e];return d?`<svg class="ti" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`:""}
-function filterLabel(l,short){if(l==="all")return"Tất cả";if(cfg.topics){const t=window.TOPICS[+l.slice(1)];return t?(short?t.n.split(/ [&,] /)[0]:t.n):l}return l.toUpperCase()}
+function filterLabel(l,short){if(l==="all")return"Tất cả";if(cfg.mine){const x=getLists().find(y=>y.id===l);return x?x.name:"Tất cả"}if(cfg.topics){const t=window.TOPICS[+l.slice(1)];return t?(short?t.n.split(/ [&,] /)[0]:t.n):l}return l.toUpperCase()}
 function fword(){return cfg.fword||"mức"}
 function filteredIds(){const a=[];for(let i=0;i<DATA.length;i++)if(inFilter(i))a.push(i);return a}
 function ck(){return st.level+(st.only3000&&cfg.has3000?"|3":"")}
@@ -140,17 +146,18 @@ function buildDeck(keepId){
   const k=deck.indexOf(keepId);idx=k>=0?k:(query?0:Math.min(idx,Math.max(0,deck.length-1)));
 }
 function renderLevels(){
-  const c=$("levels");c.innerHTML="";c.classList.toggle("scrollrow",!!cfg.topics);
+  const c=$("levels");c.innerHTML="";c.classList.toggle("scrollrow",!!(cfg.topics||cfg.mine));
   filterKeys().forEach(l=>{
-    let n=0;for(const d of DATA)if((l==="all"||fval(d)===l)&&(!st.only3000||!cfg.has3000||d.o3===1))n++;
+    let n=0;for(const d of DATA)if(fhas(d,l)&&(!st.only3000||!cfg.has3000||d.o3===1))n++;
     const b=document.createElement("button");b.className="chip";b.setAttribute("aria-pressed",st.level===l);
     b.innerHTML=(cfg.topics&&l!=="all"?ticon(window.TOPICS[+l.slice(1)]):"")+esc(filterLabel(l,true))+` <span class="n">${n}</span>`;
-    b.onclick=()=>{if(!DATA.length)return;st.level=l;store.set("level",l);refilter()};
+    b.onclick=()=>{if(!DATA.length&&!cfg.mine)return;st.level=l;store.set("level",l);refilter()};
     c.appendChild(b);
   });
-  if(cfg.topics){const a=c.querySelector('[aria-pressed="true"]');if(a)c.scrollLeft=a.offsetLeft-c.offsetLeft-(c.clientWidth-a.offsetWidth)/2}
+  if(cfg.mine){const b=document.createElement("button");b.className="chip chip-add";b.innerHTML='<span aria-hidden="true">+</span> Danh sách';b.setAttribute("aria-label","Tạo, đổi tên hoặc xóa danh sách");b.onclick=()=>openLists(false);c.appendChild(b)}
+  if(cfg.topics||cfg.mine){const a=c.querySelector('[aria-pressed="true"]');if(a)c.scrollLeft=a.offsetLeft-c.offsetLeft-(c.clientWidth-a.offsetWidth)/2}
 }
-function refilter(){if(!DATA.length)return;gen++;idx=0;buildDeck(st.curBy[ck()]??-1);renderLevels();restartMode();render(true)}
+function refilter(){if(!DATA.length&&!cfg.mine)return;gen++;idx=0;buildDeck(st.curBy[ck()]??-1);renderLevels();restartMode();render(true)}
 
 /* ---------- spaced repetition ----------
    record per card: [due day, interval days, ease×100, reps in a row, lapses]
@@ -245,6 +252,7 @@ function emptyHTML(){
   if(loading)return"<b>Đang tải danh sách…</b>";
   if(loadFailed)return"<b>Không tải được danh sách.</b><br>Kiểm tra mạng rồi bấm lại vào tab.";
   if(cfg.mine&&!DATA.length)return`<b>Danh sách của bạn đang trống.</b><br>Bấm ngôi sao ☆ ở góc trên thẻ (tab Phrase List, Oxford 5000 hoặc Chủ đề) để thêm vào đây.`;
+  if(cfg.mine&&st.level!=="all"&&!query&&!filteredIds().length)return`<b>Danh sách “${esc(filterLabel(st.level))}” chưa có thẻ nào.</b><br>Bấm ngôi sao ☆ trên thẻ ở các tab khác để thêm vào.`;
   if(mode==="quiz"&&DATA.length<4)return`<b>Cần ít nhất 4 thẻ để làm bài kiểm tra.</b><br>Danh sách đang có ${DATA.length} thẻ.`;
   const ids=filteredIds(),F=fword();
   if(!ids.length&&!query)return`<b>${cap(F)} này không có ${cfg.unit} nào${st.only3000&&cfg.has3000?" trong Oxford 3000":""}.</b><br>Chọn ${F} khác${st.only3000&&cfg.has3000?" hoặc tắt “Chỉ Oxford 3000”":""}.`;
@@ -288,7 +296,7 @@ function render(resetFlip){
     const c=$(p+"Check");c.setAttribute("aria-pressed",k);c.setAttribute("aria-label",k?"Bỏ đánh dấu đã thuộc":"Đánh dấu đã thuộc");c.title=k?"Đã thuộc":"Đánh dấu đã thuộc";
     const t=$(p+"Tag");t.textContent=label;t.dataset.s=s;
     const fl=$(p+"Flag");fl.setAttribute("aria-pressed",f);fl.title=f?"Đã báo thẻ sai — bấm để sửa":"Báo thẻ sai";
-    const sr=$(p+"Star"),m=isMine(srcOf(d),d.p);sr.setAttribute("aria-pressed",m);sr.setAttribute("aria-label",m?"Bỏ khỏi danh sách của tôi":"Thêm vào danh sách của tôi");sr.title=m?"Trong danh sách của tôi":"Thêm vào danh sách của tôi"}
+    const sr=$(p+"Star"),m=isMine(srcOf(d),d.p);sr.setAttribute("aria-pressed",m);sr.setAttribute("aria-label",m?"Đang trong danh sách của tôi — bấm để chọn danh sách":"Thêm vào danh sách của tôi");sr.title=m?"Trong danh sách của tôi":"Thêm vào danh sách"}
   $("fPhrase").textContent=d.p;$("fIpa").textContent=d.ipa||"";
   $("fPos").innerHTML=posLine(d);$("fPos").hidden=!d.pos;
   $("bVi").textContent=d.vi||"";$("bPhrase").innerHTML=esc(d.p)+(d.pos?" · <i>"+esc(d.pos)+"</i>":"");
@@ -326,22 +334,51 @@ function toggleKnown(){
   if(mode==="cards"&&st.hideKnown&&known.has(p)){const nextId=deck[idx+1];buildDeck(nextId===undefined?-1:nextId);render(true)}else render(false);
 }
 
-/* ---------- personal list ---------- */
-function setMy(list){mySet=null;return persist(app,"my",list)}
+/* ---------- personal lists ---------- */
+function saveLists(L){mySet=null;return persist(app,"lists",L)}
 function rebuildMine(keep){ /* keep = [source deck, headword] of the card to stay on */
-  gen++;DATA=cfg.build();const k=keep?DATA.findIndex(d=>d.src===keep[0]&&d.p===keep[1]):-1;
+  gen++;DATA=cfg.build();if(!filterKeys().includes(st.level)){st.level="all";store.set("level","all")}
+  const k=keep?DATA.findIndex(d=>d.src===keep[0]&&d.p===keep[1]):-1;
   idx=0;renderLevels();buildDeck(k);restartMode();render(true)}
-function toggleMine(){
-  if(sliding||loading)return;const id=curId();if(id<0)return;const d=DATA[id],k=srcOf(d),p=d.p;
-  const list=myList(),at=list.findIndex(x=>x[0]===k&&x[1]===p);
-  if(at<0){list.push([k,p]);if(!setMy(list))return;render(false);toast(`Đã thêm “${p}” vào danh sách của tôi`);return}
-  list.splice(at,1);if(!setMy(list))return;
-  if(!cfg.mine){render(false);toast(`Đã bỏ “${p}” khỏi danh sách của tôi`);return}
-  const L=viewList(),nx=L.length>1?DATA[L[(viewIdx()+1)%L.length]]:null,K=deckKey;
-  rebuildMine(nx&&[nx.src,nx.p]);
-  toast(`Đã bỏ “${p}” khỏi danh sách`,{label:"Hoàn tác",fn:()=>{if(loading||sliding||deckKey!==K||isMine(k,p))return;
-    const l=myList();l.splice(Math.min(at,l.length),0,[k,p]);if(setMy(l))rebuildMine([k,p])}});
+let pickFor=null,listsDirty=false,delArm={id:null,t:0};
+/* pick=true: tick the lists that hold the current card; pick=false: create, rename or delete lists */
+function openLists(pick){
+  if(sliding||loading)return;let it=null;
+  if(pick){const id=curId();if(id<0)return;const d=DATA[id];it=[srcOf(d),d.p]}
+  stopAll();dropActToast();pickFor=it;listsDirty=false;$("newListName").value="";
+  $("listTitle").firstChild.textContent=pick?"Thêm vào danh sách":"Danh sách của tôi";$("listWord").textContent=pick?it[1]:"Tạo, đổi tên hoặc xóa danh sách";
+  drawLists();$("listDlg").hidden=false;lockScroll(true);
 }
+function drawLists(){
+  const L=getLists(),box=$("listChecks");
+  box.innerHTML=L.map(l=>{const n=l.items.length;
+    if(pickFor){const on=l.items.some(x=>x[0]===pickFor[0]&&x[1]===pickFor[1]);
+      return`<label><input type="checkbox" data-l="${esc(l.id)}" ${on?"checked":""}><span>${esc(l.name)}</span><small>${n}</small></label>`}
+    return`<div class="lrow"><input type="text" data-r="${esc(l.id)}" value="${esc(l.name)}" maxlength="40" aria-label="Tên danh sách"><small>${n} thẻ</small><button class="linkbtn" data-del="${esc(l.id)}">${delArm.id===l.id&&Date.now()-delArm.t<6000?"Bấm lần nữa để xóa":"Xóa"}</button></div>`}).join("")
+    ||`<p class="note">Chưa có danh sách nào.</p>`;
+}
+function closeLists(){
+  if($("listDlg").hidden)return;const nm=$("newListName").value.trim();if(nm&&pickFor)addList(nm);
+  $("listDlg").hidden=true;lockScroll(!$("statsSheet").hidden||!$("sheet").hidden);
+  if(listsDirty&&cfg&&cfg.mine&&!loading){const c=curId()>=0?DATA[curId()]:null,L=viewList(),still=c&&isMine(c.src,c.p);
+    const nx=still?c:(L.length>1?DATA[L[(viewIdx()+1)%L.length]]:null);rebuildMine(nx&&[nx.src,nx.p])}
+  else if(listsDirty&&cfg)render(false);
+  pickFor=null;
+}
+function addList(name){const L=getLists();let n=L.length+1;while(L.some(l=>l.id==="l"+n))n++;
+  const l={id:"l"+n,name:name.slice(0,40),items:pickFor?[pickFor]:[]};L.push(l);if(!saveLists(L))return;listsDirty=true;$("newListName").value="";drawLists();
+  toast(pickFor?`Đã tạo “${l.name}” và thêm “${pickFor[1]}”`:`Đã tạo danh sách “${l.name}”`)}
+$("listChecks").addEventListener("change",e=>{const i=e.target;const L=getLists();
+  if(i.dataset.l&&pickFor){const l=L.find(x=>x.id===i.dataset.l);if(!l)return;const at=l.items.findIndex(x=>x[0]===pickFor[0]&&x[1]===pickFor[1]);
+    if(i.checked&&at<0)l.items.push(pickFor);else if(!i.checked&&at>=0)l.items.splice(at,1);if(saveLists(L)){listsDirty=true;drawLists()}}
+  else if(i.dataset.r){const l=L.find(x=>x.id===i.dataset.r),v=i.value.trim();if(l&&v){l.name=v.slice(0,40);if(saveLists(L))listsDirty=true}else i.value=l?l.name:""}});
+$("listChecks").addEventListener("click",e=>{const b=e.target.closest("[data-del]");if(!b)return;const id=b.dataset.del;
+  if(delArm.id!==id||Date.now()-delArm.t>6000){delArm={id,t:Date.now()};drawLists();return}
+  delArm={id:null,t:0};const L=getLists().filter(l=>l.id!==id);if(saveLists(L)){listsDirty=true;drawLists();toast("Đã xóa danh sách")}});
+$("newListBtn").onclick=()=>{const nm=$("newListName").value.trim();if(!nm){$("newListName").focus();return}addList(nm)};
+$("newListName").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("newListBtn").click()}});
+$("listDone").onclick=closeLists;
+$("listDlg").addEventListener("click",e=>{if(e.target===$("listDlg"))closeLists()});
 
 /* ---------- modes ---------- */
 function modeUI(m){
@@ -455,7 +492,7 @@ function speakCurrent(){
 $("speak").onclick=e=>{e.stopPropagation();speakCurrent()};
 $("speakEx").onclick=e=>{e.stopPropagation();stopAll();const id=curId();if(id>=0)tts(DATA[id].ex,$("speakEx"))};
 ["fCheck","bCheck"].forEach(id=>$(id).onclick=e=>{e.stopPropagation();toggleKnown()});
-["fStar","bStar"].forEach(id=>$(id).onclick=e=>{e.stopPropagation();toggleMine()});
+["fStar","bStar"].forEach(id=>$(id).onclick=e=>{e.stopPropagation();openLists(true)});
 $("rate").addEventListener("click",e=>{const b=e.target.closest("[data-r]");if(!b)return;e.stopPropagation();rate(+b.dataset.r)});
 
 /* ---------- tools ---------- */
@@ -469,6 +506,7 @@ let qt;$("search").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout((
 /* ---------- keyboard ---------- */
 document.addEventListener("keydown",e=>{
   if(!$("reportDlg").hidden){if(e.key==="Escape")closeReport();return}
+  if(!$("listDlg").hidden){if(e.key==="Escape")closeLists();return}
   if(!$("statsSheet").hidden){if(e.key==="Escape")closeStats();return}
   if(!$("sheet").hidden){if(e.key==="Escape")closeList();return}
   if(e.target.closest&&e.target.closest("input,textarea,select"))return;
@@ -477,7 +515,7 @@ document.addEventListener("keydown",e=>{
   if(mode==="quiz"){quizKey(e);return}
   if(e.key===" "||e.key==="Enter"){if(e.target.tagName==="BUTTON"&&e.target.id!=="card")return;e.preventDefault();flip()}
   else if(e.key==="ArrowRight"&&mode==="cards")slide(1);else if(e.key==="ArrowLeft"&&mode==="cards")slide(-1);
-  else if(k==="p")speakCurrent();else if(k==="k")toggleKnown();else if(k==="s")toggleMine();
+  else if(k==="p")speakCurrent();else if(k==="k")toggleKnown();else if(k==="s")openLists(true);
   else if(answerUp()&&["1","2","3"].includes(e.key))rate(+e.key);
 });
 

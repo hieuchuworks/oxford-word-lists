@@ -12,7 +12,7 @@ Cài lên iPhone: mở trang GitHub Pages bằng Safari → Chia sẻ → Thêm 
 - **Lật ngược thẻ**: hiện mặt nghĩa trước để tự nhớ ra từ tiếng Anh.
 - **Chỉ Oxford 3000** (tab Oxford 5000): chỉ học 3000 từ cơ bản nhất.
 - **Chủ đề**: toàn bộ 4957 từ Oxford 5000 chia theo 26 chủ đề (gia đình, đồ ăn, du lịch, công việc…, và 4 nhóm từ chung: hành động, mô tả, khái niệm, từ nối). Chọn chủ đề ở hàng trên cùng, vuốt ngang để xem thêm. Thuộc hay ôn ở đây cũng được tính cho tab Oxford 5000.
-- **Danh sách của tôi** (tab ngôi sao ☆): bấm ngôi sao ở góc trên thẻ trong bất kỳ tab nào để thêm thẻ vào danh sách riêng; bấm lại để bỏ. Danh sách này học, ôn và kiểm tra như các tab khác.
+- **Danh sách của tôi** (tab ngôi sao ☆): bấm ngôi sao ở góc trên thẻ để chọn danh sách cần thêm vào, hoặc tạo danh sách mới ngay tại đó. Một thẻ có thể nằm trong nhiều danh sách. Trong tab ☆, chọn danh sách ở hàng trên cùng; nút “+ Danh sách” để tạo, đổi tên hoặc xóa danh sách.
 
 ## Tiến độ, sao lưu, báo thẻ sai
 
