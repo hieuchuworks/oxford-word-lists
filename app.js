@@ -446,24 +446,15 @@ const FEMALE=/female|woman|samantha|allison|\bava\b|susan|victoria|karen|moira|t
 const MALE=/\bmale\b|daniel|alex\b|fred|david|mark|guy|george|ryan|james|thomas|arthur|aaron|tom\b|rishi|oliver|google uk english male/i;
 let voices=[];
 function isFemale(v){return FEMALE.test(v.name)&&!/\bmale\b/i.test(v.name.replace(/female/i,""))&&!(MALE.test(v.name)&&!/female/i.test(v.name))}
+/* only the Oxford recordings are offered; a device voice reads example sentences and the few cards without a recording */
 function fillVoices(){
   try{voices=speechSynthesis.getVoices().filter(v=>/^en[-_]/i.test(v.lang))}catch(e){voices=[]}
-  const sel=$("voice"),saved=app.get("voice",null);
   const rank=v=>(isFemale(v)?0:2)+(/^en[-_]US/i.test(v.lang)?0:1);
   voices.sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name));
-  sel.innerHTML="";
-  const fem=voices.filter(isFemale),oth=voices.filter(v=>!isFemale(v));
-  const add=(parent,val,text)=>{const o=document.createElement("option");o.value=val;o.textContent=text;parent.appendChild(o)};
-  if(fem.length){const g=document.createElement("optgroup");g.label="Giọng nữ";fem.forEach(v=>add(g,v.name,`♀ ${v.name.replace(/^Microsoft |^Google /,"")} (${v.lang})`));sel.appendChild(g)}
-  add(sel,"oxford","Bản ghi Oxford (giọng gốc)");
-  if(oth.length){const g=document.createElement("optgroup");g.label="Giọng khác";oth.forEach(v=>add(g,v.name,`${v.name.replace(/^Microsoft |^Google /,"")} (${v.lang})`));sel.appendChild(g)}
-  const vals=[...sel.options].map(o=>o.value);
-  sel.value=saved&&vals.includes(saved)?saved:(fem.length?fem[0].name:"oxford");
 }
-$("voice").onchange=e=>{app.set("voice",e.target.value);stopAll();speakCurrent()};
 try{speechSynthesis.onvoiceschanged=fillVoices}catch(e){}
 {let tries=0;const vt=setInterval(()=>{if(voices.length||++tries>12){clearInterval(vt);return}fillVoices()},500)}
-function pickVoice(){const name=$("voice").value;return voices.find(v=>v.name===name)||voices.find(isFemale)||voices.find(v=>/^en[-_]US/i.test(v.lang))||voices[0]}
+function pickVoice(){return voices[0]}
 
 let player=null,speakToken=0;
 function stopAll(){speakToken++;if(player){player.pause();player=null}try{speechSynthesis.cancel()}catch(e){}document.querySelectorAll(".speak.playing").forEach(b=>b.classList.remove("playing"))}
@@ -475,7 +466,6 @@ function tts(text,btn){
 function speakId(i,btn){
   stopAll();if(i<0||!DATA[i])return;btn=btn||document.createElement("i");const d=DATA[i];
   if(!voices.length)fillVoices();
-  if($("voice").value!=="oxford"&&voices.length){tts(d.p,btn);return}
   btn.classList.add("playing");const key=deckKey,token=speakToken;
   cfg.audio(i).then(a=>{
     if(key!==deckKey||token!==speakToken){btn.classList.remove("playing");return}
