@@ -109,13 +109,13 @@ let toastT;
 function toast(msg,act){const t=$("toast");t.textContent="";t.removeAttribute("style");t.onclick=null;t.classList.remove("bar");
   const m=document.createElement("span");m.className="toast-msg";m.textContent=msg;t.appendChild(m);
   if(act){const b=document.createElement("button");b.className="toast-act";b.textContent=act.label;b.onclick=e=>{e.stopPropagation();clearTimeout(toastT);t.hidden=true;act.fn()};t.appendChild(b)}
-  t.classList.toggle("top",!!act||!$("reportDlg").hidden||!$("listDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden);
+  t.classList.toggle("top",!!act||!$("reportDlg").hidden||!$("listDlg").hidden||!$("statsSheet").hidden||!$("sheet").hidden||!$("dictSheet").hidden);
   t.hidden=false;placeToast();clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,act?5000:2800)}
 /* an undo toast is a bar over the deck tabs, left of the streak and list buttons; it stops at the top edge while the top bar
    scrolls away, and becomes the plain centred toast once the top bar is off screen */
 function placeToast(){const t=$("toast");if(t.hidden||!t.querySelector(".toast-act"))return;
   const tb=document.querySelector(".topbar").getBoundingClientRect(),sb=$("statBtn").getBoundingClientRect(),w=sb.left-8-tb.left;
-  const bar=$("reportDlg").hidden&&$("listDlg").hidden&&$("statsSheet").hidden&&$("sheet").hidden&&sb.height>0&&sb.bottom>0&&w>150;
+  const bar=$("reportDlg").hidden&&$("listDlg").hidden&&$("statsSheet").hidden&&$("sheet").hidden&&$("dictSheet").hidden&&sb.height>0&&sb.bottom>0&&w>150;
   /* over the tabs a tap on the bar closes it; once the page is scrolled taps pass through to the content below */
   t.classList.toggle("bar",bar);t.classList.toggle("pass",bar&&sb.top<0);
   if(bar){Object.assign(t.style,{left:tb.left+"px",top:`max(${sb.top}px, env(safe-area-inset-top, 0px))`,width:w+"px",minHeight:sb.height+"px"});t.onclick=()=>{clearTimeout(toastT);t.hidden=true}}
@@ -342,9 +342,10 @@ function rebuildMine(keep){ /* keep = [source deck, headword] of the card to sta
   idx=0;renderLevels();buildDeck(k);restartMode();render(true)}
 let pickFor=null,listsDirty=false,delArm={id:null,t:0};
 /* pick=true: tick the lists that hold the current card; pick=false: create, rename or delete lists */
-function openLists(pick){
-  if(sliding||loading)return;let it=null;
-  if(pick){const id=curId();if(id<0)return;const d=DATA[id];it=[srcOf(d),d.p]}
+function openLists(pick,item){
+  let it=null;
+  if(item)it=item;else if(pick){if(sliding||loading)return;const id=curId();if(id<0)return;const d=DATA[id];it=[srcOf(d),d.p]}
+  else if(sliding||loading)return;
   stopAll();dropActToast();pickFor=it;listsDirty=false;$("newListName").value="";
   $("listTitle").firstChild.textContent=pick?"Thêm vào danh sách":"Danh sách của tôi";$("listWord").textContent=pick?it[1]:"Tạo, đổi tên hoặc xóa danh sách";
   drawLists();$("listDlg").hidden=false;lockScroll(true);
@@ -359,7 +360,8 @@ function drawLists(){
 }
 function closeLists(){
   if($("listDlg").hidden)return;const nm=$("newListName").value.trim();if(nm&&pickFor)addList(nm);
-  $("listDlg").hidden=true;lockScroll(!$("statsSheet").hidden||!$("sheet").hidden);
+  $("listDlg").hidden=true;lockScroll(!$("statsSheet").hidden||!$("sheet").hidden||!$("dictSheet").hidden);
+  if(!$("dictSheet").hidden&&dView)dshow(dView.w,dView.dir);
   if(listsDirty&&cfg&&cfg.mine&&!loading){const c=curId()>=0?DATA[curId()]:null,L=viewList(),still=c&&isMine(c.src,c.p);
     const nx=still?c:(L.length>1?DATA[L[(viewIdx()+1)%L.length]]:null);rebuildMine(nx&&[nx.src,nx.p])}
   else if(listsDirty&&cfg)render(false);
@@ -497,6 +499,7 @@ let qt;$("search").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout((
 document.addEventListener("keydown",e=>{
   if(!$("reportDlg").hidden){if(e.key==="Escape")closeReport();return}
   if(!$("listDlg").hidden){if(e.key==="Escape")closeLists();return}
+  if(!$("dictSheet").hidden){if(e.key==="Escape"){if(dView)dback();else closeDict()}return}
   if(!$("statsSheet").hidden){if(e.key==="Escape")closeStats();return}
   if(!$("sheet").hidden){if(e.key==="Escape")closeList();return}
   if(e.target.closest&&e.target.closest("input,textarea,select"))return;
@@ -733,6 +736,133 @@ $("listBtn").onclick=openList;$("sheetClose").onclick=closeList;
 let lt;$("listFilter").addEventListener("input",e=>{clearTimeout(lt);lt=setTimeout(()=>{drawList(e.target.value);$("list").scrollTop=0;paintList()},120)});
 $("list").addEventListener("click",e=>{const r=e.target.closest(".row");if(!r)return;const n=+r.dataset.n;closeList();if(mode!=="cards")setMode("cards");idx=n;render(true)});
 
+/* ---------- dictionary: Anh → Việt (Wiktionary tiếng Việt), Việt → Anh (Wiktionary tiếng Anh), plus the Oxford cards ---------- */
+const DPOS={noun:"danh từ",verb:"động từ",adj:"tính từ",adv:"phó từ",prep:"giới từ",conj:"liên từ",pron:"đại từ",intj:"thán từ",phrase:"cụm từ",
+  det:"từ hạn định",num:"số từ",particle:"tiểu từ",classifier:"loại từ",prep_phrase:"cụm giới từ",abbrev:"viết tắt",suffix:"hậu tố",prefix:"tiền tố",
+  proverb:"tục ngữ",article:"mạo từ",name:"tên riêng"};
+const DSHARDS="abcdefghijklmnopqrstuvwxyz0".split("");
+const dsh={};
+function dkey(f){const c=f.charAt(0);return c>="a"&&c<="z"?c:"0"}
+function dnorm(s){return fold(s).replace(/[’`]/g,"'").replace(/\s+/g," ").trim()}
+function loadShard(dir,k){const id=dir+"/"+k;
+  return dsh[id]||(dsh[id]=fetch(`dict/${id}.json`).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()})
+    .then(rows=>({rows,keys:rows.map(r=>dnorm(r[0]))})).catch(e=>{delete dsh[id];throw e}))}
+/* the Oxford cards, indexed both ways */
+let OX=null;
+function oxIndex(){
+  if(OX||!window.WORDS||!window.PHRASES)return OX;
+  const en=[],map=new Map(),vi=new Map();
+  for(const k of ["w5","phr"])DECKS[k].data().forEach((d,si)=>{
+    const ref={src:k,si},key=dnorm(d.p.replace(/\([^)]*\)|…/g," "));en.push([key,ref]);
+    const m=map.get(key)||[];m.push(ref);map.set(key,m);
+    for(let t of String(d.vi||"").split(/[,;/]|\s+hoặc\s+/)){t=t.replace(/\([^)]*\)/g," ").replace(/\s+/g," ").trim();
+      if(!t||t.length>40)continue;const f=dnorm(t),e=vi.get(f)||{w:t,refs:[]};if(!e.refs.some(r=>r.src===k&&r.si===si))e.refs.push(ref);vi.set(f,e)}});
+  return OX={en,map,vi};
+}
+function oxCard(r){return DECKS[r.src].data()[r.si]}
+let dDir="en",dTok=0,dView=null,dQT;
+function dhist(){const h=app.get("dhist",[]);return Array.isArray(h)?h.filter(x=>Array.isArray(x)&&(x[0]==="en"||x[0]==="vi")&&typeof x[1]==="string"):[]}
+function noteHist(dir,w){const h=dhist().filter(x=>!(x[0]===dir&&x[1]===w));h.unshift([dir,w]);app.set("dhist",h.slice(0,30))}
+/* entries whose key starts with q: [{w,ipa,senses,refs}], best first */
+async function dsearch(q,dir){
+  const f=dnorm(q);if(!f)return[];
+  const ox=oxIndex(),lo=q.trim().toLowerCase(),out=new Map();
+  let S=null;try{S=await loadShard(dir,dkey(f))}catch(e){if(!ox)throw e}
+  if(S){let a=0,b=S.keys.length;while(a<b){const m=(a+b)>>1;if(S.keys[m]<f)a=m+1;else b=m}
+    for(let i=a;i<S.keys.length&&i<a+400&&S.keys[i].startsWith(f);i++){const r=S.rows[i],k=r[0].toLowerCase();
+      if(!out.has(k))out.set(k,{w:r[0],ipa:r[1],senses:r[2],refs:[]})}}
+  if(ox){
+    if(dir==="en"){for(const [key,ref] of ox.en)if(key.startsWith(f)){const d=oxCard(ref),k=d.p.toLowerCase();
+        const e=out.get(k)||[...out.values()].find(x=>dnorm(x.w)===key)||{w:d.p,ipa:d.ipa||"",senses:[],refs:[]};
+        if(!e.refs.some(r=>r.src===ref.src&&r.si===ref.si))e.refs.push(ref);out.set(e.w.toLowerCase(),e)}}
+    else for(const [key,v] of ox.vi)if(key.startsWith(f)){const k=v.w.toLowerCase(),e=out.get(k)||{w:v.w,ipa:"",senses:[],refs:[]};
+        for(const r of v.refs)if(!e.refs.some(x=>x.src===r.src&&x.si===r.si))e.refs.push(r);out.set(k,e)}
+  }
+  const rank=e=>{const n=dnorm(e.w),l=e.w.toLowerCase();
+    return[n===f?(l===lo?0:1):(l.startsWith(lo)?2:3),e.refs.length?0:1,n.split(" ").length,n.length,n]};
+  return[...out.values()].map(e=>[rank(e),e]).sort((x,y)=>{for(let i=0;i<5;i++)if(x[0][i]!==y[0][i])return x[0][i]<y[0][i]?-1:1;return 0}).slice(0,60).map(x=>x[1]);
+}
+function setDDir(d){dDir=d;app.set("ddir",d);document.querySelectorAll("#dictDir .chip").forEach(b=>b.setAttribute("aria-pressed",b.dataset.dir===d));
+  $("dictQ").placeholder=d==="en"?"gõ từ tiếng Anh…":"gõ từ tiếng Việt (có dấu hoặc không)…"}
+function openDict(){
+  stopAll();dropActToast();$("dictSheet").hidden=false;lockScroll(true);setDDir(app.get("ddir","en")==="vi"?"vi":"en");
+  dView=null;$("dictBack").hidden=true;$("dictTitle").textContent="Từ điển";dlist();
+  Promise.all([DECKS.phr.load(),DECKS.w5.load()]).then(()=>{oxIndex();if(!$("dictSheet").hidden&&!dView)dlist()}).catch(()=>{});
+  setTimeout(()=>{try{$("dictQ").focus({preventScroll:true})}catch(e){}},50);
+}
+function closeDict(){if($("dictSheet").hidden)return;stopAll();$("dictSheet").hidden=true;lockScroll(!$("statsSheet").hidden||!$("sheet").hidden)}
+const VIRE=/[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
+function gloss1(e){if(e.senses.length)return e.senses[0][1].slice(0,3).join("; ");
+  return e.refs.map(r=>dDir==="en"?oxCard(r).vi:oxCard(r).p).filter((x,i,a)=>a.indexOf(x)===i).slice(0,6).join(", ")}
+function drow(e,dir){return`<button class="drow" data-w="${esc(e.w)}" data-dir="${dir}"><span class="dw"><b>${esc(e.w)}</b>${e.ipa?`<span class="ipa2">${esc(e.ipa)}</span>`:""}${e.refs.length&&dir==="en"?'<span class="oxtag">Oxford</span>':""}</span><span class="g">${esc(gloss1(e))}</span></button>`}
+async function dlist(){
+  const q=$("dictQ").value.trim(),B=$("dictBody"),tok=++dTok;
+  if(!q){const h=dhist();
+    B.innerHTML=(h.length?`<div class="dsec"><h4>Tra gần đây</h4><div class="dlinks">${h.map(([d,w])=>`<button class="chip" data-w="${esc(w)}" data-dir="${d}">${esc(w)}</button>`).join("")}</div><button class="linkbtn" data-act="clear-hist">Xóa lịch sử</button></div>`:"")
+      +`<p class="note dhelp">Gõ một từ để tra. Kết quả hiện ngay khi gõ; gõ tiếng Việt có dấu thì tự chuyển sang Việt → Anh. Từ có trong Oxford 5000 hay Phrase List được đánh dấu Oxford, có bản ghi gốc và nút mở thẻ.</p>`+dsrcHTML();return}
+  if(VIRE.test(q)&&dDir==="en")setDDir("vi");
+  B.innerHTML='<p class="list-empty">Đang tra…</p>';
+  let res,dir=dDir,note="";
+  try{res=await dsearch(q,dir);
+    if(!res.length){const o=dir==="en"?"vi":"en",r2=await dsearch(q,o).catch(()=>[]);if(r2.length){res=r2;dir=o;note=`Không thấy trong ${dDir==="en"?"Anh → Việt":"Việt → Anh"}. Kết quả ${o==="en"?"Anh → Việt":"Việt → Anh"}:`}}}
+  catch(e){if(tok===dTok)B.innerHTML=`<p class="list-empty">Không tải được dữ liệu từ điển. Kiểm tra mạng rồi thử lại.</p>`;return}
+  if(tok!==dTok)return;
+  B.innerHTML=res.length?(note?`<p class="note">${esc(note)}</p>`:"")+res.map(e=>drow(e,dir)).join(""):`<p class="list-empty">Không tìm thấy “${esc(q)}”.</p>`;
+  B.scrollTop=0;
+}
+async function dshow(w,dir){
+  const tok=++dTok,B=$("dictBody");let e=null;
+  try{const R=await dsearch(w,dir);e=R.find(x=>x.w===w)||R.find(x=>x.w.toLowerCase()===w.toLowerCase())}catch(err){}
+  if(tok!==dTok)return;
+  if(!e){B.innerHTML=`<p class="list-empty">Không tìm thấy “${esc(w)}”.</p>`;return}
+  dView={w:e.w,dir};noteHist(dir,e.w);$("dictBack").hidden=false;$("dictTitle").textContent=dir==="en"?"Anh → Việt":"Việt → Anh";
+  const ox=dir==="en"?e.refs:[],ref=ox[0];
+  let h=`<div class="dhead"><h2 lang="${dir}">${esc(e.w)}</h2>${e.ipa?`<span class="ipa">${esc(e.ipa)}</span>`:""}${dir==="en"?`<button class="speak" id="dSpeak" aria-label="Phát âm">${SPK}</button>`:""}</div>`;
+  for(const r of ox){const d=oxCard(r),inMine=isMine(r.src,d.p);
+    h+=`<div class="oxbox"><div class="oxh"><span class="lv" style="--lvc:${LV_COLOR[d.lv]}">${d.lv.toUpperCase()}</span><span>${esc(DECKS[r.src].name)}</span>${d.pos?`<i>${esc(d.pos)}</i>`:""}</div>
+      <div class="dvi">${esc(d.vi||"")}</div>${d.ex?`<div class="dex">${highlight(d.ex,d.p)}</div><div class="dexvi">${esc(d.exvi||"")}</div>`:""}
+      <div class="acts"><button class="btn" data-open="${r.src}:${r.si}">Mở thẻ</button><button class="btn" data-star="${r.src}:${r.si}">${inMine?"★ Trong danh sách":"☆ Thêm vào danh sách"}</button></div></div>`}
+  if(e.senses.length)h+=`<div class="dsec">${ox.length?"<h4>Nghĩa khác (Wiktionary)</h4>":""}${e.senses.map(([p,g])=>`<div class="dpos"><i>${esc(DPOS[p]||p)}</i><ol>${g.map(x=>`<li>${esc(x)}</li>`).join("")}</ol></div>`).join("")}</div>`;
+  if(dir==="vi"&&e.refs.length)h+=`<div class="dsec"><h4>Từ tiếng Anh trong Oxford</h4><div class="dlinks">${e.refs.slice(0,40).map(r=>{const d=oxCard(r);
+      return`<button class="chip" data-w="${esc(d.p)}" data-dir="en" title="${esc(d.vi||"")}">${esc(d.p)}</button>`}).join("")}</div></div>`;
+  h+=dsrcHTML();B.innerHTML=h;B.scrollTop=0;
+  const sp=$("dSpeak");if(sp)sp.onclick=()=>{stopAll();const tk=speakToken;
+    if(!ref){tts(e.w,sp);return}
+    sp.classList.add("playing");DECKS[ref.src].audio(ref.si).then(a=>{if(tk!==speakToken){sp.classList.remove("playing");return}
+      if(!a){sp.classList.remove("playing");tts(e.w,sp);return}
+      player=new Audio("data:audio/mpeg;base64,"+a);player.onended=player.onerror=()=>sp.classList.remove("playing");
+      player.play().catch(()=>{sp.classList.remove("playing");if(tk===speakToken)tts(e.w,sp)})}).catch(()=>{sp.classList.remove("playing");if(tk===speakToken)tts(e.w,sp)})};
+}
+function dsrcHTML(){return`<p class="dsrc">Dữ liệu: <a href="https://vi.wiktionary.org/" target="_blank" rel="noopener">Wiktionary tiếng Việt</a> (Anh → Việt) và <a href="https://en.wiktionary.org/" target="_blank" rel="noopener">Wiktionary tiếng Anh</a> (Việt → Anh), giấy phép CC BY-SA, trích xuất bởi kaikki.org; thẻ Oxford từ Oxford Learner's Dictionaries.
+  <br><button class="linkbtn" data-act="dl-dict">Tải toàn bộ từ điển để tra khi không có mạng (khoảng 14 MB)</button><span id="dlProg"></span></p>`}
+function dback(){dView=null;dTok++;$("dictBack").hidden=true;$("dictTitle").textContent="Từ điển";dlist()}
+async function openCardRef(src,si){
+  closeDict();
+  if(deckKey!==src)await openDeck(src);
+  if(deckKey!==src||loading||!DATA.length)return;
+  if(mode!=="cards")setMode("cards");
+  if(query){query="";$("search").value=""}
+  if(!inFilter(si)){st.level="all";store.set("level","all");if(st.only3000){st.only3000=false;store.set("only3000",false);$("only3000").setAttribute("aria-pressed","false")}renderLevels()}
+  gen++;buildDeck(si);render(true);
+}
+async function dlAll(btn){
+  btn.disabled=true;let n=0;const all=[];for(const d of ["en","vi"])for(const k of DSHARDS)all.push([d,k]);
+  const P=$("dlProg");
+  for(const [d,k] of all){try{await loadShard(d,k)}catch(e){}n++;if(P)P.textContent=` ${Math.round(n/all.length*100)}%`}
+  if(P)P.textContent=" — xong, đã lưu để tra offline.";btn.disabled=false;
+}
+$("dictBtn").onclick=openDict;$("dictClose").onclick=closeDict;$("dictBack").onclick=dback;
+document.querySelectorAll("#dictDir .chip").forEach(b=>b.onclick=()=>{setDDir(b.dataset.dir);if(dView)dback();else dlist();$("dictQ").focus()});
+$("dictQ").addEventListener("input",()=>{clearTimeout(dQT);dQT=setTimeout(()=>{if(dView){dView=null;$("dictBack").hidden=true;$("dictTitle").textContent="Từ điển"}dlist()},120)});
+$("dictQ").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const r=$("dictBody").querySelector(".drow");if(r)r.click()}});
+$("dictBody").addEventListener("click",e=>{
+  const w=e.target.closest("[data-w]");if(w){const d=w.dataset.dir;if(d!==dDir)setDDir(d);dshow(w.dataset.w,d);return}
+  const o=e.target.closest("[data-open]");if(o){const [s,i]=o.dataset.open.split(":");openCardRef(s,+i);return}
+  const s=e.target.closest("[data-star]");if(s){const [k,i]=s.dataset.star.split(":");openLists(true,[k,DECKS[k].data()[+i].p]);return}
+  const a=e.target.closest("[data-act]");if(!a)return;
+  if(a.dataset.act==="clear-hist"){app.set("dhist",[]);dlist()}else if(a.dataset.act==="dl-dict")dlAll(a);
+});
+
 /* ---------- report a wrong card ---------- */
 let reportFor=null;
 function openReport(){
@@ -741,7 +871,7 @@ function openReport(){
   document.querySelectorAll("#reportChecks input").forEach(i=>i.checked=f.t.includes(i.value));
   $("reportNote").value=f.n||"";$("reportDel").hidden=!flags[p];$("reportDlg").hidden=false;lockScroll(true);
 }
-function closeReport(){$("reportDlg").hidden=true;reportFor=null;lockScroll(!$("statsSheet").hidden||!$("sheet").hidden)}
+function closeReport(){$("reportDlg").hidden=true;reportFor=null;lockScroll(!$("statsSheet").hidden||!$("sheet").hidden||!$("dictSheet").hidden)}
 ["fFlag","bFlag"].forEach(id=>$(id).onclick=e=>{e.stopPropagation();openReport()});
 $("reportCancel").onclick=closeReport;
 let downOnBackdrop=false;

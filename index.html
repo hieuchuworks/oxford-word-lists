@@ -179,7 +179,35 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .statbtn svg{width:16px;height:16px;color:var(--accent)}
 .statbtn[data-zero] svg{color:var(--muted)}
 
-.modes{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--rule)}
+.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 46px;border:1px solid var(--rule)}
+.dictbtn{border:0;border-left:1px solid var(--rule);background:transparent;color:var(--ink);display:grid;place-items:center;cursor:pointer;padding:0;min-height:36px}
+.dictbtn svg{width:20px;height:20px}.dictbtn:hover{background:rgba(43,38,29,.06)}
+.ddir{flex:none;margin-top:10px;flex-wrap:nowrap}.ddir .chip{flex:1;justify-content:center;padding-block:7px}
+.dbody{padding-top:2px}
+.drow{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:10px 4px;font:inherit;color:var(--ink);cursor:pointer}
+.drow:hover{background:rgba(43,38,29,.05)}
+.drow .dw{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px}.drow b{font-size:16px;overflow-wrap:anywhere}
+.drow .ipa2{font-family:var(--f-ipa);color:var(--muted);font-size:13px}
+.drow .g{display:block;color:var(--muted);font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.oxtag{font:700 10px var(--f-body);letter-spacing:.06em;text-transform:uppercase;color:var(--accent);border:1px solid currentColor;padding:0 4px;align-self:center}
+.dhead{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:16px 0 8px}
+.dhead h2{margin:0;font:800 30px/1.1 var(--f-display);overflow-wrap:anywhere}
+.dhead .ipa{font-size:17px}
+.oxbox{border:1px solid var(--rule);padding:12px;margin:6px 0 10px;background:var(--sheet)}
+.oxh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:6px}
+.oxh .lv{font-size:11px}
+.oxbox .dvi{font-weight:700;font-size:17px;line-height:1.35}
+.oxbox .dex{margin-top:8px;font-size:15px;line-height:1.45}.oxbox .dex mark{background:none;color:var(--ink);font-weight:700;border-bottom:1.5px solid var(--accent)}
+.oxbox .dexvi{color:var(--muted);font-style:italic;font-size:13.5px;margin-top:2px}
+.oxbox .acts{justify-content:flex-start;margin-top:10px;gap:8px;flex-wrap:wrap}
+.dsec{padding:10px 0 12px;border-top:1px solid var(--line)}
+.dsec h4{margin:0 0 8px;font:700 11px var(--f-body);letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+.dpos{margin-bottom:8px}.dpos>i{font-size:13px;color:var(--muted)}
+.dpos ol{margin:4px 0 0;padding-left:1.5em}.dpos li{margin:3px 0;font-size:15.5px;line-height:1.45}
+.dlinks{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}.dlinks .chip{font-weight:600;letter-spacing:0;text-transform:none}
+.dhelp{margin:14px 2px}
+.dsrc{font-size:11.5px;color:var(--muted);padding:16px 2px 8px;line-height:1.5;border-top:1px solid var(--line);margin-top:8px}
+.dsrc a{color:inherit}
 .mode{border:0;border-left:1px solid var(--rule);background:transparent;color:var(--ink);font:700 12px var(--f-body);letter-spacing:.1em;text-transform:uppercase;padding:8px 4px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;min-width:0}
 .mode:first-child{border-left:0}
 .mode[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
@@ -378,6 +406,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
       <button class="mode" data-mode="cards" aria-pressed="true">Thẻ</button>
       <button class="mode" data-mode="review" aria-pressed="false">Ôn tập <span class="badge" id="dueBadge" data-zero>0</span></button>
       <button class="mode" data-mode="quiz" aria-pressed="false">Kiểm tra</button>
+      <button class="dictbtn" id="dictBtn" aria-label="Từ điển Anh – Việt, Việt – Anh" title="Từ điển"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4.5h6a2 2 0 0 1 2 2V20a1.5 1.5 0 0 0-1.5-1.5H4zM20 4.5h-6a2 2 0 0 0-2 2V20a1.5 1.5 0 0 1 1.5-1.5H20z"/></svg></button>
     </div>
     <div class="filters" id="levels"></div>
     <div class="stage" id="stage">
@@ -450,6 +479,13 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   <div class="sheet-head"><div class="sheet-title" id="sheetTitle">Danh sách</div><button class="sheet-close" id="sheetClose" aria-label="Đóng danh sách"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
   <label class="field sheet-filter" for="listFilter"><span>Lọc</span><input id="listFilter" type="search" placeholder="gõ để lọc danh sách…" autocomplete="off" spellcheck="false"></label>
   <div class="list" id="list"></div>
+</div>
+
+<div class="sheet" id="dictSheet" hidden role="dialog" aria-modal="true" aria-labelledby="dictTitle">
+  <div class="sheet-head"><button class="sheet-close" id="dictBack" hidden aria-label="Quay lại kết quả"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><div class="sheet-title" id="dictTitle">Từ điển</div><button class="sheet-close" id="dictClose" aria-label="Đóng từ điển"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="filters ddir" id="dictDir" role="group" aria-label="Chiều tra"><button class="chip" data-dir="en" aria-pressed="true">Anh → Việt</button><button class="chip" data-dir="vi" aria-pressed="false">Việt → Anh</button></div>
+  <label class="field sheet-filter" for="dictQ"><span>Tra</span><input id="dictQ" type="search" placeholder="gõ từ tiếng Anh…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search"></label>
+  <div class="list dbody" id="dictBody"></div>
 </div>
 
 <div class="sheet" id="statsSheet" hidden role="dialog" aria-modal="true" aria-labelledby="statsTitle">

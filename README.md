@@ -13,6 +13,7 @@ Cài lên iPhone: mở trang GitHub Pages bằng Safari → Chia sẻ → Thêm 
 - **Chỉ Oxford 3000** (tab Oxford 5000): chỉ học 3000 từ cơ bản nhất.
 - **Chủ đề**: toàn bộ 4957 từ Oxford 5000 chia theo 26 chủ đề (gia đình, đồ ăn, du lịch, công việc…, và 4 nhóm từ chung: hành động, mô tả, khái niệm, từ nối). Chọn chủ đề ở hàng trên cùng, vuốt ngang để xem thêm. Thuộc hay ôn ở đây cũng được tính cho tab Oxford 5000.
 - **Danh sách của tôi** (tab ngôi sao ☆): bấm ngôi sao ở góc trên thẻ để chọn danh sách cần thêm vào, hoặc tạo danh sách mới ngay tại đó. Một thẻ có thể nằm trong nhiều danh sách. Trong tab ☆, chọn danh sách ở hàng trên cùng; nút “+ Danh sách” để tạo, đổi tên hoặc xóa danh sách.
+- **Từ điển** (nút quyển sách cạnh Thẻ / Ôn tập / Kiểm tra): tra Anh → Việt (khoảng 118.000 từ) và Việt → Anh (khoảng 31.000 từ). Kết quả hiện ngay khi gõ; gõ tiếng Việt có dấu thì tự chuyển sang Việt → Anh, gõ không dấu cũng tìm được. Từ có trong Oxford 5000 hay Phrase List có bản ghi gốc, câu ví dụ, nút mở thẻ và nút thêm vào danh sách. App chỉ tải phần dữ liệu cần tra rồi giữ lại; bấm “Tải toàn bộ từ điển” ở cuối trang từ điển để tra được cả khi không có mạng.
 
 ## Tiến độ, sao lưu, báo thẻ sai
 
@@ -25,3 +26,5 @@ Thấy thẻ sai (IPA, phát âm, nghĩa, ví dụ): bấm lá cờ ở góc tr�
 ## Nguồn dữ liệu
 
 Danh sách từ và bản ghi phát âm lấy từ Oxford Learner's Dictionaries. IPA, nghĩa tiếng Việt và câu ví dụ do AI soạn, có thể có chỗ chưa chuẩn.
+
+Dữ liệu từ điển (thư mục `dict/`) lấy từ Wiktionary tiếng Việt và Wiktionary tiếng Anh, trích xuất bởi kaikki.org, theo giấy phép CC BY-SA. Xem `dict/NGUON.md`.
