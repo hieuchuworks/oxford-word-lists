@@ -342,9 +342,13 @@ function rebuildMine(keep){ /* keep = [source deck, headword] of the card to sta
   const k=keep?DATA.findIndex(d=>d.src===keep[0]&&d.p===keep[1]):-1;
   idx=0;renderLevels();buildDeck(k);
   /* a quiz or review in progress carries over to the new list when its cards are still there */
-  if(mode==="quiz"&&qz&&qz.items.length&&qz.items.every(it=>rm(it.id)!==undefined)&&(qz.opts||[]).every(o=>rm(o)!==undefined)){
-    qz.items.forEach(it=>it.id=rm(it.id));qz.ans.forEach(a=>a.id=rm(a.id));if(qz.opts)qz.opts=qz.opts.map(rm);
-    if(typeof qz.given==="number")qz.given=rm(qz.given);qz.pool=quizPool();renderQuiz();render(true);return}
+  if(mode==="quiz"&&qz&&qz.items.length&&DATA.length>=4){
+    const gone=qz.phase!=="done"&&qz.items[qz.i]&&rm(qz.items[qz.i].id)===undefined,items=[];let i=0;
+    qz.items.forEach((it,n)=>{const id=rm(it.id);if(id===undefined)return;if(n<qz.i)i++;items.push({id,kind:it.kind})});
+    if(items.length){qz.items=items;qz.i=Math.min(i,items.length-1);qz.ans=qz.ans.filter(a=>rm(a.id)!==undefined).map(a=>({...a,id:rm(a.id)}));qz.pool=quizPool();
+      if(qz.phase!=="done"&&(gone||qz.phase==="q"&&(qz.opts||[]).some(o=>rm(o)===undefined))){if(gone&&i>=items.length)qz.phase="done";else{qz.i=i;qz.phase="q";prepQuestion()}}
+      else{if(qz.opts)qz.opts=qz.opts.map(rm).filter(o=>o!==undefined);if(typeof qz.given==="number")qz.given=rm(qz.given)}
+      renderQuiz();render(true);return}}
   if(mode==="review"&&rv){rv.queue=rv.queue.map(rm).filter(i=>i!==undefined&&inFilter(i));render(true);return}
   restartMode();render(true)}
 let pickFor=null,listsDirty=false,delArm={id:null,t:0};
@@ -767,7 +771,7 @@ function oxIndex(){
   return OX={en,map,vi};
 }
 function oxCard(r){return DECKS[r.src].data()[r.si]}
-let dDir="en",dTok=0,dView=null,dQT,dQP=false,dAuto=false,dPin=false,dScroll=0;
+let dDir="en",dHome="en",dTok=0,dView=null,dQT,dQP=false,dAuto=false,dPin=false,dScroll=0;
 function dhist(){const h=app.get("dhist",[]);return Array.isArray(h)?h.filter(x=>Array.isArray(x)&&(x[0]==="en"||x[0]==="vi")&&typeof x[1]==="string"):[]}
 function noteHist(dir,w){const h=dhist().filter(x=>!(x[0]===dir&&x[1]===w));h.unshift([dir,w]);app.set("dhist",h.slice(0,30))}
 /* entries whose key starts with q: [{w,ipa,senses,refs}], best first */
@@ -793,7 +797,7 @@ async function dsearch(q,dir){
   const res=[...out.values()].map(e=>[rank(e),e]).sort((x,y)=>{for(let i=0;i<5;i++)if(x[0][i]!==y[0][i])return x[0][i]<y[0][i]?-1:1;return 0}).slice(0,60).map(x=>x[1]);
   res.miss=miss;return res;
 }
-function setDDir(d,auto){dDir=d;dAuto=!!auto;if(!auto)app.set("ddir",d);document.querySelectorAll("#dictDir .chip").forEach(b=>b.setAttribute("aria-pressed",b.dataset.dir===d));
+function setDDir(d,auto){dDir=d;dAuto=!!auto;if(!auto){dHome=d;app.set("ddir",d)}document.querySelectorAll("#dictDir .chip").forEach(b=>b.setAttribute("aria-pressed",b.dataset.dir===d));
   $("dictQ").placeholder=d==="en"?"gõ từ tiếng Anh…":"gõ từ tiếng Việt (có dấu hoặc không)…"}
 function openDict(){
   stopAll();dropActToast();$("dictSheet").hidden=false;lockScroll(true);dPin=false;dScroll=0;setDDir(app.get("ddir","en")==="vi"?"vi":"en");
@@ -808,29 +812,30 @@ function gloss1(e,dir){if(e.senses.length)return e.senses[0][1].slice(0,3).join(
 function drow(e,dir){return`<button class="drow" data-w="${esc(e.w)}" data-dir="${dir}"><span class="dw"><b>${esc(e.w)}</b>${e.ipa?`<span class="ipa2">${esc(e.ipa)}</span>`:""}${e.refs.length&&dir==="en"?'<span class="oxtag">Oxford</span>':""}</span><span class="g">${esc(gloss1(e,dir))}</span></button>`}
 async function dlist(){
   const q=$("dictQ").value.trim(),B=$("dictBody"),tok=++dTok;
-  if(!q){dPin=false;if(dAuto)setDDir("en");const h=dhist();
+  if(!q){dPin=false;if(dAuto)setDDir(dHome);const h=dhist();
     B.innerHTML=(h.length?`<div class="dsec"><h4>Tra gần đây</h4><div class="dlinks">${h.map(([d,w])=>`<button class="chip" data-w="${esc(w)}" data-dir="${d}">${esc(w)}</button>`).join("")}</div><button class="linkbtn" data-act="clear-hist">Xóa lịch sử</button></div>`:"")
       +`<p class="note dhelp">Gõ một từ để tra. Kết quả hiện ngay khi gõ; gõ tiếng Việt có dấu thì tự chuyển sang Việt → Anh. Từ có trong Oxford 5000 hay Phrase List được đánh dấu Oxford, có bản ghi gốc và nút mở thẻ.</p>`+dsrcHTML();return}
   const vi=VIRE.test(q);if(!vi)dPin=false;
-  if(vi&&dDir==="en"&&!dPin)setDDir("vi",true);else if(!vi&&dAuto)setDDir("en");
+  if(vi&&dDir==="en"&&!dPin)setDDir("vi",true);else if(!vi&&dAuto)setDDir(dHome);
   B.innerHTML='<p class="list-empty">Đang tra…</p>';
   let res=[],dir=dDir,note="",miss=false;
   try{res=await dsearch(q,dir);miss=!!res.miss}catch(e){miss=true}
-  if(!res.length&&!miss){const o=dir==="en"?"vi":"en";let r2=[];try{r2=await dsearch(q,o)}catch(e){}
-    if(r2.length&&!r2.miss){res=r2;dir=o;note=`Không thấy trong ${dDir==="en"?"Anh → Việt":"Việt → Anh"}. Kết quả ${o==="en"?"Anh → Việt":"Việt → Anh"}:`}}
+  if(!res.length&&!miss){const o=dir==="en"?"vi":"en";let r2=[];try{r2=await dsearch(q,o)}catch(e){r2.miss=true}
+    if(r2.length){res=r2;dir=o;note=`Không thấy trong ${dDir==="en"?"Anh → Việt":"Việt → Anh"}. Kết quả ${o==="en"?"Anh → Việt":"Việt → Anh"}:`}miss=!!r2.miss}
   if(tok!==dTok)return;
   const net=miss?`<p class="${res.length?"note dnet":"list-empty"}">Không tải được dữ liệu từ điển cho chữ này. Kiểm tra mạng rồi thử lại${res.length?"; dưới đây chỉ là từ có trong Oxford":""}.</p>`:"";
   B.innerHTML=net+(res.length?(note?`<p class="note">${esc(note)}</p>`:"")+res.map(e=>drow(e,dir)).join(""):(net?"":`<p class="list-empty">Không tìm thấy “${esc(q)}”.</p>`));
   B.scrollTop=0;
 }
 async function dshow(w,dir){
-  const tok=++dTok,B=$("dictBody");let e=null;
-  try{const R=await dsearch(w,dir);e=R.find(x=>x.w===w)||R.find(x=>x.w.toLowerCase()===w.toLowerCase())}catch(err){}
+  const tok=++dTok,B=$("dictBody");let e=null,miss=false;
+  try{const R=await dsearch(w,dir);miss=!!R.miss;e=R.find(x=>x.w===w)||R.find(x=>x.w.toLowerCase()===w.toLowerCase())}catch(err){miss=true}
   if(tok!==dTok)return;
-  if(!e){B.innerHTML=`<p class="list-empty">Không tìm thấy “${esc(w)}”.</p>`;return}
+  const NET="Không tải được dữ liệu từ điển cho chữ này. Kiểm tra mạng rồi thử lại";
+  if(!e){dView={w,dir};$("dictBack").hidden=false;B.innerHTML=`<p class="list-empty">${miss?NET+".":`Không tìm thấy “${esc(w)}”.`}</p>`;return}
   dView={w:e.w,dir};noteHist(dir,e.w);$("dictBack").hidden=false;$("dictTitle").textContent=dir==="en"?"Anh → Việt":"Việt → Anh";
   const ox=dir==="en"?e.refs:[],ref=ox[0];
-  let h=`<div class="dhead"><h2 lang="${dir}">${esc(e.w)}</h2>${e.ipa?`<span class="ipa">${esc(e.ipa)}</span>`:""}${dir==="en"?`<button class="speak" id="dSpeak" aria-label="Phát âm">${SPK}</button>`:""}</div>`;
+  let h=(miss?`<p class="note dnet">${NET}; dưới đây chỉ là phần có trong Oxford.</p>`:"")+`<div class="dhead"><h2 lang="${dir}">${esc(e.w)}</h2>${e.ipa?`<span class="ipa">${esc(e.ipa)}</span>`:""}${dir==="en"?`<button class="speak" id="dSpeak" aria-label="Phát âm">${SPK}</button>`:""}</div>`;
   for(const r of ox){const d=oxCard(r),inMine=isMine(r.src,d.p);
     h+=`<div class="oxbox"><div class="oxh"><span class="lv" style="--lvc:${LV_COLOR[d.lv]}">${d.lv.toUpperCase()}</span><span>${esc(DECKS[r.src].name)}</span>${d.pos?`<i>${esc(d.pos)}</i>`:""}</div>
       <div class="dvi">${esc(d.vi||"")}</div>${d.ex?`<div class="dex">${highlight(d.ex,d.p)}</div><div class="dexvi">${esc(d.exvi||"")}</div>`:""}
@@ -862,9 +867,11 @@ async function dlAll(btn){
   btn.disabled=true;let n=0;const all=[];for(const d of ["en","vi"])for(const k of DSHARDS)all.push([d,k]);
   const P=$("dlProg");
   let bad=0;
-  for(const [d,k] of all){try{const r=await fetch(`dict/${d}/${k}.json`);if(!r.ok)throw new Error(r.status);await r.arrayBuffer()}catch(e){bad++}
+  let C=null;try{if("caches" in window)C=await caches.open("hta-dict-1")}catch(e){} /* = DICT in sw.js */
+  for(const [d,k] of all){const u=`dict/${d}/${k}.json`;
+    try{if(C){if(!await C.match(u,{ignoreSearch:true}))await C.add(u)}else{const r=await fetch(u);if(!r.ok)throw new Error(r.status);await r.arrayBuffer()}}catch(e){bad++}
     n++;if(P)P.textContent=` ${Math.round(n/all.length*100)}%`}
-  const sw=!!(navigator.serviceWorker&&navigator.serviceWorker.controller);
+  let sw=false;try{sw=!!(C&&navigator.serviceWorker&&(navigator.serviceWorker.controller||await navigator.serviceWorker.getRegistration()))}catch(e){}
   if(P)P.textContent=bad?` — còn ${bad} phần chưa tải được. Kiểm tra mạng rồi bấm lại để tải tiếp.`
     :sw?" — xong, đã lưu để tra khi không có mạng.":" — đã tải. Mở lại app rồi bấm lại một lần nữa để lưu cho lúc không có mạng.";
   btn.disabled=false;
