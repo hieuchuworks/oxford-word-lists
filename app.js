@@ -191,11 +191,13 @@ function srsState(p){
   const r=srs[p];if(!r)return["new","Thẻ mới"];
   const d=r[0]-today();return d<=0?["due","Cần ôn hôm nay"]:["later",`Ôn lại sau ${ivlText(d)}`];
 }
-function deckDone(){const x=store&&store.get("dd",null);return x&&x.d===today()?x.n:0}
-function noteDone(){if(store)persist(store,"dd",{d:today(),n:deckDone()+1})}
-function newDay(){const nd=store.get("newDay",null),t=today();return nd&&nd.d===t?nd:{d:t,c:0,x:0}}
-function newAllowance(){const nd=newDay();return Math.max(0,app.get("newPerDay",10)+(nd.x||0)-(nd.c||0))}
-function noteNew(){const nd=newDay();nd.c++;persist(store,"newDay",nd);bump("n")}
+/* daily counters are kept in the source deck, so Chủ đề and ☆ share the allowance of Oxford 5000 / Phrase List */
+const dstore=k=>mkStore(DECKS[k].prefix);
+function deckDone(){if(!cfg||!store)return 0;let n=0;for(const k of cfg.sources){const x=dstore(k).get("dd",null);if(x&&x.d===today())n+=x.n}return n}
+function noteDone(k){const s=dstore(k),x=s.get("dd",null),t=today();persist(s,"dd",{d:t,n:(x&&x.d===t?x.n:0)+1})}
+function newDay(k){const nd=dstore(k).get("newDay",null),t=today();return nd&&nd.d===t?nd:{d:t,c:0,x:0}}
+function newAllowance(k){const nd=newDay(k);return Math.max(0,app.get("newPerDay",10)+(nd.x||0)-(nd.c||0))}
+function noteNew(k){const nd=newDay(k);nd.c++;persist(dstore(k),"newDay",nd);bump("n")}
 
 /* activity log for streak and chart: {day:[ratings,new cards,quiz answers,quiz correct]} */
 function bump(k,ok){
@@ -219,7 +221,8 @@ function reviewCandidates(){
   const due=ids.filter(i=>{const r=srs[DATA[i].p];return r&&r[0]<=t})
     .sort((a,b)=>srs[DATA[a].p][0]-srs[DATA[b].p][0]||srs[DATA[b].p][4]-srs[DATA[a].p][4]);
   const fresh=st.shuffle?shuffled(ids.filter(i=>!srs[DATA[i].p]),rng(seed+t)):levelOrder().filter(i=>inFilter(i)&&!known.has(DATA[i].p)&&!srs[DATA[i].p]);
-  return{due,fresh:fresh.slice(0,newAllowance()),freshLeft:fresh.length};
+  const left={};for(const k of cfg.sources)left[k]=newAllowance(k);
+  return{due,fresh:fresh.filter(i=>left[srcOf(DATA[i])]-->0),freshLeft:fresh.length};
 }
 function updateBadge(){
   const b=$("dueBadge");if(!DATA.length){b.textContent="0";b.setAttribute("data-zero","");return}
@@ -232,7 +235,7 @@ function rate(r){
   const L=viewList();if(!L.length||sliding||loading)return;
   const now=performance.now();if(now-lastRateAt<450)return;lastRateAt=now;
   const i=L[viewIdx()],p=DATA[i].p,prev=srs[p];
-  srs[p]=plan(prev,r);saveSrs();bump("r");noteDone();if(!prev)noteNew();
+  srs[p]=plan(prev,r);saveSrs();bump("r");const sk=srcOf(DATA[i]);noteDone(sk);if(!prev)noteNew(sk);
   if(mode==="review"){
     const R0=rv;
     slide(1,()=>{if(rv!==R0||mode!=="review"){render(true);return}const q=rv.queue;if(q[0]===i){q.shift();rv.done++;if(r===1)q.splice(Math.min(3,q.length),0,i)}render(true)});
@@ -343,9 +346,10 @@ function rebuildMine(keep){ /* keep = [source deck, headword] of the card to sta
   idx=0;renderLevels();buildDeck(k);
   /* a quiz or review in progress carries over to the new list when its cards are still there */
   if(mode==="quiz"&&qz&&qz.items.length&&DATA.length>=4){
-    const gone=qz.phase!=="done"&&qz.items[qz.i]&&rm(qz.items[qz.i].id)===undefined,items=[];let i=0;
-    qz.items.forEach((it,n)=>{const id=rm(it.id);if(id===undefined)return;if(n<qz.i)i++;items.push({id,kind:it.kind})});
-    if(items.length){qz.items=items;qz.i=Math.min(i,items.length-1);qz.ans=qz.ans.filter(a=>rm(a.id)!==undefined).map(a=>({...a,id:rm(a.id)}));qz.pool=quizPool();
+    const rq=x=>{const j=rm(x);return j!==undefined&&inFilter(j)?j:undefined};
+    const gone=qz.phase!=="done"&&qz.items[qz.i]&&rq(qz.items[qz.i].id)===undefined,items=[];let i=0;
+    qz.items.forEach((it,n)=>{const id=rq(it.id);if(id===undefined)return;if(n<qz.i)i++;items.push({id,kind:it.kind})});
+    if(items.length){qz.items=items;qz.i=Math.min(i,items.length-1);qz.ans=qz.ans.filter(a=>rq(a.id)!==undefined).map(a=>({...a,id:rm(a.id)}));qz.pool=quizPool();
       if(qz.phase!=="done"&&(gone||qz.phase==="q"&&(qz.opts||[]).some(o=>rm(o)===undefined))){if(gone&&i>=items.length)qz.phase="done";else{qz.i=i;qz.phase="q";prepQuestion()}}
       else{if(qz.opts)qz.opts=qz.opts.map(rm).filter(o=>o!==undefined);if(typeof qz.given==="number")qz.given=rm(qz.given)}
       renderQuiz();render(true);return}}
@@ -413,7 +417,7 @@ document.querySelectorAll(".mode").forEach(b=>b.onclick=()=>{
 });
 $("emptyText").addEventListener("click",e=>{
   const a=e.target.closest("[data-act]");if(!a)return;
-  if(a.dataset.act==="more-new"){const nd=newDay(),per=app.get("newPerDay",10);nd.x=Math.max(nd.x||0,(nd.c||0)-per)+10;persist(store,"newDay",nd);startReview();render(true)}
+  if(a.dataset.act==="more-new"){const per=app.get("newPerDay",10);for(const k of cfg.sources){const nd=newDay(k);nd.x=Math.max(nd.x||0,(nd.c||0)-per)+10;persist(dstore(k),"newDay",nd)}startReview();render(true)}
   else if(a.dataset.act==="go-quiz")setMode("quiz");else if(a.dataset.act==="go-cards")setMode("cards");
 });
 
@@ -643,7 +647,7 @@ function renderQuiz(){
       <div class="qactions"><button class="btn primary" data-q="next" id="qNext">${last?"Xem kết quả":"Câu tiếp"}</button></div>`:"";
   c.innerHTML=`<div class="qhead"><span>Câu ${qz.i+1}/${qz.items.length} · ${QKIND_VI[it.kind]}</span><span>Đúng ${right}</span></div>
     <div class="qprompt">${prompt}</div>${body}${feedback}`;
-  if(!fb&&(it.kind==="listen"||it.kind==="spell"))setTimeout(()=>{if(mode==="quiz"&&qz&&qz.items[qz.i]===it&&qz.phase==="q")speakId(it.id,c.querySelector(".speak"))},250);
+  if(!fb&&(it.kind==="listen"||it.kind==="spell"))setTimeout(()=>{if(mode==="quiz"&&qz&&qz.items[qz.i]===it&&qz.phase==="q"&&$("dictSheet").hidden&&$("listDlg").hidden&&$("sheet").hidden&&$("statsSheet").hidden)speakId(it.id,c.querySelector(".speak"))},250);
   if(fb){const nb=$("qNext");if(nb){nb.focus({preventScroll:true});requestAnimationFrame(()=>{const r=nb.getBoundingClientRect();if(r.bottom>innerHeight-8)nb.scrollIntoView({block:"end",behavior:reduce?"auto":"smooth"})})}}
   else if(it.kind==="spell"){const inp=$("qInput");if(inp&&matchMedia("(pointer:fine)").matches)inp.focus({preventScroll:true})}
 }
@@ -787,7 +791,7 @@ async function dsearch(q,dir){
   const ci=w=>{w=w.toLowerCase();for(const x of out.values())if(x.w.toLowerCase()===w)return x};
   if(ox){
     if(dir==="en"){for(const [key,ref] of ox.en)if(key.startsWith(f)){const d=oxCard(ref);
-        const e=out.get(d.p)||ci(d.p)||[...out.values()].find(x=>dq(x.w,"en")===key)||{w:d.p,ipa:d.ipa||"",senses:[],refs:[]};
+        const e=out.get(d.p)||ci(d.p)||[...out.values()].find(x=>dq(x.w,"en")===key)||{w:d.p,ipa:d.ipa||"",senses:[],refs:[]};if(d.ipa&&!e.oi){e.ipa=d.ipa;e.oi=1}
         if(!e.refs.some(r=>r.src===ref.src&&r.si===ref.si))e.refs.push(ref);out.set(e.w,e)}}
     else for(const v of ox.vi.values())if(v.f.startsWith(f)){const e=out.get(v.w)||ci(v.w)||{w:v.w,ipa:"",senses:[],refs:[]};
         for(const r of v.refs)if(!e.refs.some(x=>x.src===r.src&&x.si===r.si))e.refs.push(r);out.set(e.w,e)}
@@ -816,7 +820,7 @@ async function dlist(){
     B.innerHTML=(h.length?`<div class="dsec"><h4>Tra gần đây</h4><div class="dlinks">${h.map(([d,w])=>`<button class="chip" data-w="${esc(w)}" data-dir="${d}">${esc(w)}</button>`).join("")}</div><button class="linkbtn" data-act="clear-hist">Xóa lịch sử</button></div>`:"")
       +`<p class="note dhelp">Gõ một từ để tra. Kết quả hiện ngay khi gõ; gõ tiếng Việt có dấu thì tự chuyển sang Việt → Anh. Từ có trong Oxford 5000 hay Phrase List được đánh dấu Oxford, có bản ghi gốc và nút mở thẻ.</p>`+dsrcHTML();return}
   const vi=VIRE.test(q);if(!vi)dPin=false;
-  if(vi&&dDir==="en"&&!dPin)setDDir("vi",true);else if(!vi&&dAuto)setDDir(dHome);
+  if(vi&&dDir==="en"&&!dPin)setDDir("vi",true);else if(dAuto&&(!vi||dPin))setDDir(dHome);
   B.innerHTML='<p class="list-empty">Đang tra…</p>';
   let res=[],dir=dDir,note="",miss=false;
   try{res=await dsearch(q,dir);miss=!!res.miss}catch(e){miss=true}
