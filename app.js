@@ -337,9 +337,16 @@ function toggleKnown(){
 /* ---------- personal lists ---------- */
 function saveLists(L){mySet=null;return persist(app,"lists",L)}
 function rebuildMine(keep){ /* keep = [source deck, headword] of the card to stay on */
-  gen++;DATA=cfg.build();if(!filterKeys().includes(st.level)){st.level="all";store.set("level","all")}
+  gen++;const old=DATA;DATA=cfg.build();if(!filterKeys().includes(st.level)){st.level="all";store.set("level","all")}
+  const at=new Map(DATA.map((d,i)=>[d.src+"\u0001"+d.p,i])),rm=i=>old[i]?at.get(old[i].src+"\u0001"+old[i].p):undefined;
   const k=keep?DATA.findIndex(d=>d.src===keep[0]&&d.p===keep[1]):-1;
-  idx=0;renderLevels();buildDeck(k);restartMode();render(true)}
+  idx=0;renderLevels();buildDeck(k);
+  /* a quiz or review in progress carries over to the new list when its cards are still there */
+  if(mode==="quiz"&&qz&&qz.items.length&&qz.items.every(it=>rm(it.id)!==undefined)&&(qz.opts||[]).every(o=>rm(o)!==undefined)){
+    qz.items.forEach(it=>it.id=rm(it.id));qz.ans.forEach(a=>a.id=rm(a.id));if(qz.opts)qz.opts=qz.opts.map(rm);
+    if(typeof qz.given==="number")qz.given=rm(qz.given);qz.pool=quizPool();renderQuiz();render(true);return}
+  if(mode==="review"&&rv){rv.queue=rv.queue.map(rm).filter(i=>i!==undefined&&inFilter(i));render(true);return}
+  restartMode();render(true)}
 let pickFor=null,listsDirty=false,delArm={id:null,t:0};
 /* pick=true: tick the lists that hold the current card; pick=false: create, rename or delete lists */
 function openLists(pick,item){
@@ -499,7 +506,7 @@ let qt;$("search").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout((
 document.addEventListener("keydown",e=>{
   if(!$("reportDlg").hidden){if(e.key==="Escape")closeReport();return}
   if(!$("listDlg").hidden){if(e.key==="Escape")closeLists();return}
-  if(!$("dictSheet").hidden){if(e.key==="Escape"){if(dView)dback();else closeDict()}return}
+  if(!$("dictSheet").hidden){if(e.key==="Escape"){e.preventDefault();if(dView)dback();else closeDict()}return}
   if(!$("statsSheet").hidden){if(e.key==="Escape")closeStats();return}
   if(!$("sheet").hidden){if(e.key==="Escape")closeList();return}
   if(e.target.closest&&e.target.closest("input,textarea,select"))return;
@@ -756,58 +763,64 @@ function oxIndex(){
     const ref={src:k,si},key=dnorm(d.p.replace(/\([^)]*\)|…/g," "));en.push([key,ref]);
     const m=map.get(key)||[];m.push(ref);map.set(key,m);
     for(let t of String(d.vi||"").split(/[,;/]|\s+hoặc\s+/)){t=t.replace(/\([^)]*\)/g," ").replace(/\s+/g," ").trim();
-      if(!t||t.length>40)continue;const f=dnorm(t),e=vi.get(f)||{w:t,refs:[]};if(!e.refs.some(r=>r.src===k&&r.si===si))e.refs.push(ref);vi.set(f,e)}});
+      if(!t||t.length>40)continue;const x=t.toLowerCase().normalize("NFC"),e=vi.get(x)||{w:t,f:dnorm(t),refs:[]};if(!e.refs.some(r=>r.src===k&&r.si===si))e.refs.push(ref);vi.set(x,e)}});
   return OX={en,map,vi};
 }
 function oxCard(r){return DECKS[r.src].data()[r.si]}
-let dDir="en",dTok=0,dView=null,dQT;
+let dDir="en",dTok=0,dView=null,dQT,dQP=false,dAuto=false,dPin=false,dScroll=0;
 function dhist(){const h=app.get("dhist",[]);return Array.isArray(h)?h.filter(x=>Array.isArray(x)&&(x[0]==="en"||x[0]==="vi")&&typeof x[1]==="string"):[]}
 function noteHist(dir,w){const h=dhist().filter(x=>!(x[0]===dir&&x[1]===w));h.unshift([dir,w]);app.set("dhist",h.slice(0,30))}
 /* entries whose key starts with q: [{w,ipa,senses,refs}], best first */
+function dq(q,dir){return dnorm(dir==="en"?q.replace(/\([^)]*\)|…/g," "):q)}
+/* res.miss: the letter's data could not be loaded (offline before it was saved) */
 async function dsearch(q,dir){
-  const f=dnorm(q);if(!f)return[];
-  const ox=oxIndex(),lo=q.trim().toLowerCase(),out=new Map();
-  let S=null;try{S=await loadShard(dir,dkey(f))}catch(e){if(!ox)throw e}
+  const f=dq(q,dir);if(!f)return[];
+  const ox=oxIndex(),qt=q.trim(),lo=qt.toLowerCase(),out=new Map();
+  let S=null,miss=false;try{S=await loadShard(dir,dkey(f))}catch(e){if(!ox)throw e;miss=true}
   if(S){let a=0,b=S.keys.length;while(a<b){const m=(a+b)>>1;if(S.keys[m]<f)a=m+1;else b=m}
-    for(let i=a;i<S.keys.length&&i<a+400&&S.keys[i].startsWith(f);i++){const r=S.rows[i],k=r[0].toLowerCase();
-      if(!out.has(k))out.set(k,{w:r[0],ipa:r[1],senses:r[2],refs:[]})}}
+    for(let i=a;i<S.keys.length&&i<a+400&&S.keys[i].startsWith(f);i++){const r=S.rows[i];
+      if(!out.has(r[0]))out.set(r[0],{w:r[0],ipa:r[1],senses:r[2],refs:[]})}}
+  const ci=w=>{w=w.toLowerCase();for(const x of out.values())if(x.w.toLowerCase()===w)return x};
   if(ox){
-    if(dir==="en"){for(const [key,ref] of ox.en)if(key.startsWith(f)){const d=oxCard(ref),k=d.p.toLowerCase();
-        const e=out.get(k)||[...out.values()].find(x=>dnorm(x.w)===key)||{w:d.p,ipa:d.ipa||"",senses:[],refs:[]};
-        if(!e.refs.some(r=>r.src===ref.src&&r.si===ref.si))e.refs.push(ref);out.set(e.w.toLowerCase(),e)}}
-    else for(const [key,v] of ox.vi)if(key.startsWith(f)){const k=v.w.toLowerCase(),e=out.get(k)||{w:v.w,ipa:"",senses:[],refs:[]};
-        for(const r of v.refs)if(!e.refs.some(x=>x.src===r.src&&x.si===r.si))e.refs.push(r);out.set(k,e)}
+    if(dir==="en"){for(const [key,ref] of ox.en)if(key.startsWith(f)){const d=oxCard(ref);
+        const e=out.get(d.p)||ci(d.p)||[...out.values()].find(x=>dq(x.w,"en")===key)||{w:d.p,ipa:d.ipa||"",senses:[],refs:[]};
+        if(!e.refs.some(r=>r.src===ref.src&&r.si===ref.si))e.refs.push(ref);out.set(e.w,e)}}
+    else for(const v of ox.vi.values())if(v.f.startsWith(f)){const e=out.get(v.w)||ci(v.w)||{w:v.w,ipa:"",senses:[],refs:[]};
+        for(const r of v.refs)if(!e.refs.some(x=>x.src===r.src&&x.si===r.si))e.refs.push(r);out.set(e.w,e)}
   }
-  const rank=e=>{const n=dnorm(e.w),l=e.w.toLowerCase();
-    return[n===f?(l===lo?0:1):(l.startsWith(lo)?2:3),e.refs.length?0:1,n.split(" ").length,n.length,n]};
-  return[...out.values()].map(e=>[rank(e),e]).sort((x,y)=>{for(let i=0;i<5;i++)if(x[0][i]!==y[0][i])return x[0][i]<y[0][i]?-1:1;return 0}).slice(0,60).map(x=>x[1]);
+  const rank=e=>{const n=dq(e.w,dir),l=e.w.toLowerCase();
+    return[n===f?(e.w===qt?0:l===lo?1:2):(l.startsWith(lo)?3:4),e.refs.length?0:1,n.split(" ").length,n.length,n]};
+  const res=[...out.values()].map(e=>[rank(e),e]).sort((x,y)=>{for(let i=0;i<5;i++)if(x[0][i]!==y[0][i])return x[0][i]<y[0][i]?-1:1;return 0}).slice(0,60).map(x=>x[1]);
+  res.miss=miss;return res;
 }
-function setDDir(d){dDir=d;app.set("ddir",d);document.querySelectorAll("#dictDir .chip").forEach(b=>b.setAttribute("aria-pressed",b.dataset.dir===d));
+function setDDir(d,auto){dDir=d;dAuto=!!auto;if(!auto)app.set("ddir",d);document.querySelectorAll("#dictDir .chip").forEach(b=>b.setAttribute("aria-pressed",b.dataset.dir===d));
   $("dictQ").placeholder=d==="en"?"gõ từ tiếng Anh…":"gõ từ tiếng Việt (có dấu hoặc không)…"}
 function openDict(){
-  stopAll();dropActToast();$("dictSheet").hidden=false;lockScroll(true);setDDir(app.get("ddir","en")==="vi"?"vi":"en");
+  stopAll();dropActToast();$("dictSheet").hidden=false;lockScroll(true);dPin=false;dScroll=0;setDDir(app.get("ddir","en")==="vi"?"vi":"en");
   dView=null;$("dictBack").hidden=true;$("dictTitle").textContent="Từ điển";dlist();
   Promise.all([DECKS.phr.load(),DECKS.w5.load()]).then(()=>{oxIndex();if(!$("dictSheet").hidden&&!dView)dlist()}).catch(()=>{});
   setTimeout(()=>{try{$("dictQ").focus({preventScroll:true})}catch(e){}},50);
 }
-function closeDict(){if($("dictSheet").hidden)return;stopAll();$("dictSheet").hidden=true;lockScroll(!$("statsSheet").hidden||!$("sheet").hidden)}
+function closeDict(){if($("dictSheet").hidden)return;stopAll();clearTimeout(dQT);dQP=false;$("dictSheet").hidden=true;lockScroll(!$("statsSheet").hidden||!$("sheet").hidden)}
 const VIRE=/[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
-function gloss1(e){if(e.senses.length)return e.senses[0][1].slice(0,3).join("; ");
-  return e.refs.map(r=>dDir==="en"?oxCard(r).vi:oxCard(r).p).filter((x,i,a)=>a.indexOf(x)===i).slice(0,6).join(", ")}
-function drow(e,dir){return`<button class="drow" data-w="${esc(e.w)}" data-dir="${dir}"><span class="dw"><b>${esc(e.w)}</b>${e.ipa?`<span class="ipa2">${esc(e.ipa)}</span>`:""}${e.refs.length&&dir==="en"?'<span class="oxtag">Oxford</span>':""}</span><span class="g">${esc(gloss1(e))}</span></button>`}
+function gloss1(e,dir){if(e.senses.length)return e.senses[0][1].slice(0,3).join("; ");
+  return e.refs.map(r=>dir==="en"?oxCard(r).vi:oxCard(r).p).filter((x,i,a)=>a.indexOf(x)===i).slice(0,6).join(", ")}
+function drow(e,dir){return`<button class="drow" data-w="${esc(e.w)}" data-dir="${dir}"><span class="dw"><b>${esc(e.w)}</b>${e.ipa?`<span class="ipa2">${esc(e.ipa)}</span>`:""}${e.refs.length&&dir==="en"?'<span class="oxtag">Oxford</span>':""}</span><span class="g">${esc(gloss1(e,dir))}</span></button>`}
 async function dlist(){
   const q=$("dictQ").value.trim(),B=$("dictBody"),tok=++dTok;
-  if(!q){const h=dhist();
+  if(!q){dPin=false;if(dAuto)setDDir("en");const h=dhist();
     B.innerHTML=(h.length?`<div class="dsec"><h4>Tra gần đây</h4><div class="dlinks">${h.map(([d,w])=>`<button class="chip" data-w="${esc(w)}" data-dir="${d}">${esc(w)}</button>`).join("")}</div><button class="linkbtn" data-act="clear-hist">Xóa lịch sử</button></div>`:"")
       +`<p class="note dhelp">Gõ một từ để tra. Kết quả hiện ngay khi gõ; gõ tiếng Việt có dấu thì tự chuyển sang Việt → Anh. Từ có trong Oxford 5000 hay Phrase List được đánh dấu Oxford, có bản ghi gốc và nút mở thẻ.</p>`+dsrcHTML();return}
-  if(VIRE.test(q)&&dDir==="en")setDDir("vi");
+  const vi=VIRE.test(q);if(!vi)dPin=false;
+  if(vi&&dDir==="en"&&!dPin)setDDir("vi",true);else if(!vi&&dAuto)setDDir("en");
   B.innerHTML='<p class="list-empty">Đang tra…</p>';
-  let res,dir=dDir,note="";
-  try{res=await dsearch(q,dir);
-    if(!res.length){const o=dir==="en"?"vi":"en",r2=await dsearch(q,o).catch(()=>[]);if(r2.length){res=r2;dir=o;note=`Không thấy trong ${dDir==="en"?"Anh → Việt":"Việt → Anh"}. Kết quả ${o==="en"?"Anh → Việt":"Việt → Anh"}:`}}}
-  catch(e){if(tok===dTok)B.innerHTML=`<p class="list-empty">Không tải được dữ liệu từ điển. Kiểm tra mạng rồi thử lại.</p>`;return}
+  let res=[],dir=dDir,note="",miss=false;
+  try{res=await dsearch(q,dir);miss=!!res.miss}catch(e){miss=true}
+  if(!res.length&&!miss){const o=dir==="en"?"vi":"en";let r2=[];try{r2=await dsearch(q,o)}catch(e){}
+    if(r2.length&&!r2.miss){res=r2;dir=o;note=`Không thấy trong ${dDir==="en"?"Anh → Việt":"Việt → Anh"}. Kết quả ${o==="en"?"Anh → Việt":"Việt → Anh"}:`}}
   if(tok!==dTok)return;
-  B.innerHTML=res.length?(note?`<p class="note">${esc(note)}</p>`:"")+res.map(e=>drow(e,dir)).join(""):`<p class="list-empty">Không tìm thấy “${esc(q)}”.</p>`;
+  const net=miss?`<p class="${res.length?"note dnet":"list-empty"}">Không tải được dữ liệu từ điển cho chữ này. Kiểm tra mạng rồi thử lại${res.length?"; dưới đây chỉ là từ có trong Oxford":""}.</p>`:"";
+  B.innerHTML=net+(res.length?(note?`<p class="note">${esc(note)}</p>`:"")+res.map(e=>drow(e,dir)).join(""):(net?"":`<p class="list-empty">Không tìm thấy “${esc(q)}”.</p>`));
   B.scrollTop=0;
 }
 async function dshow(w,dir){
@@ -835,7 +848,7 @@ async function dshow(w,dir){
 }
 function dsrcHTML(){return`<p class="dsrc">Dữ liệu: <a href="https://vi.wiktionary.org/" target="_blank" rel="noopener">Wiktionary tiếng Việt</a> (Anh → Việt) và <a href="https://en.wiktionary.org/" target="_blank" rel="noopener">Wiktionary tiếng Anh</a> (Việt → Anh), giấy phép CC BY-SA, trích xuất bởi kaikki.org; thẻ Oxford từ Oxford Learner's Dictionaries.
   <br><button class="linkbtn" data-act="dl-dict">Tải toàn bộ từ điển để tra khi không có mạng (khoảng 14 MB)</button><span id="dlProg"></span></p>`}
-function dback(){dView=null;dTok++;$("dictBack").hidden=true;$("dictTitle").textContent="Từ điển";dlist()}
+function dback(){dView=null;dTok++;$("dictBack").hidden=true;$("dictTitle").textContent="Từ điển";const y=dScroll;dlist().then(()=>{if(!dView)$("dictBody").scrollTop=y})}
 async function openCardRef(src,si){
   closeDict();
   if(deckKey!==src)await openDeck(src);
@@ -848,15 +861,22 @@ async function openCardRef(src,si){
 async function dlAll(btn){
   btn.disabled=true;let n=0;const all=[];for(const d of ["en","vi"])for(const k of DSHARDS)all.push([d,k]);
   const P=$("dlProg");
-  for(const [d,k] of all){try{await loadShard(d,k)}catch(e){}n++;if(P)P.textContent=` ${Math.round(n/all.length*100)}%`}
-  if(P)P.textContent=" — xong, đã lưu để tra offline.";btn.disabled=false;
+  let bad=0;
+  for(const [d,k] of all){try{const r=await fetch(`dict/${d}/${k}.json`);if(!r.ok)throw new Error(r.status);await r.arrayBuffer()}catch(e){bad++}
+    n++;if(P)P.textContent=` ${Math.round(n/all.length*100)}%`}
+  const sw=!!(navigator.serviceWorker&&navigator.serviceWorker.controller);
+  if(P)P.textContent=bad?` — còn ${bad} phần chưa tải được. Kiểm tra mạng rồi bấm lại để tải tiếp.`
+    :sw?" — xong, đã lưu để tra khi không có mạng.":" — đã tải. Mở lại app rồi bấm lại một lần nữa để lưu cho lúc không có mạng.";
+  btn.disabled=false;
 }
 $("dictBtn").onclick=openDict;$("dictClose").onclick=closeDict;$("dictBack").onclick=dback;
-document.querySelectorAll("#dictDir .chip").forEach(b=>b.onclick=()=>{setDDir(b.dataset.dir);if(dView)dback();else dlist();$("dictQ").focus()});
-$("dictQ").addEventListener("input",()=>{clearTimeout(dQT);dQT=setTimeout(()=>{if(dView){dView=null;$("dictBack").hidden=true;$("dictTitle").textContent="Từ điển"}dlist()},120)});
-$("dictQ").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();const r=$("dictBody").querySelector(".drow");if(r)r.click()}});
+document.querySelectorAll("#dictDir .chip").forEach(b=>b.onclick=()=>{dPin=true;dScroll=0;setDDir(b.dataset.dir);if(dView)dback();else dlist();$("dictQ").focus()});
+function dqRun(){dQP=false;dScroll=0;if(dView){dView=null;$("dictBack").hidden=true;$("dictTitle").textContent="Từ điển"}return dlist()}
+$("dictQ").addEventListener("input",()=>{clearTimeout(dQT);dQP=true;dQT=setTimeout(dqRun,120)});
+$("dictQ").addEventListener("keydown",async e=>{if(e.key!=="Enter")return;e.preventDefault();
+  if(dQP){clearTimeout(dQT);await dqRun()}if(dView)return;const r=$("dictBody").querySelector(".drow");if(r)r.click()});
 $("dictBody").addEventListener("click",e=>{
-  const w=e.target.closest("[data-w]");if(w){const d=w.dataset.dir;if(d!==dDir)setDDir(d);dshow(w.dataset.w,d);return}
+  const w=e.target.closest("[data-w]");if(w){const d=w.dataset.dir;if(!dView)dScroll=$("dictBody").scrollTop;if(d!==dDir)setDDir(d,true);dshow(w.dataset.w,d);return}
   const o=e.target.closest("[data-open]");if(o){const [s,i]=o.dataset.open.split(":");openCardRef(s,+i);return}
   const s=e.target.closest("[data-star]");if(s){const [k,i]=s.dataset.star.split(":");openLists(true,[k,DECKS[k].data()[+i].p]);return}
   const a=e.target.closest("[data-act]");if(!a)return;
